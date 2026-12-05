@@ -393,6 +393,53 @@ function pill_class($status)
     return 'pill-neutral';
 }
 
+// Validate and clean an inventory form. Returns [cleaned, errors].
+function validate_item($input)
+{
+    $item = [
+        'name'        => trim($input['name'] ?? ''),
+        'description' => trim($input['description'] ?? ''),
+        'quantity'    => trim($input['quantity'] ?? ''),
+        'unit_price'  => trim($input['unit_price'] ?? ''),
+        'min_stock'   => trim($input['min_stock'] ?? ''),
+    ];
+
+    $errors = [];
+
+    if (mb_strlen($item['name']) < 3) {
+        $errors['name'] = 'Item name must be at least 3 characters.';
+    } elseif (mb_strlen($item['name']) > 60) {
+        $errors['name'] = 'Item name must not be more than 60 characters.';
+    }
+
+    if (mb_strlen($item['description']) > 200) {
+        $errors['description'] = 'Description must not be more than 200 characters.';
+    }
+
+    if ($item['quantity'] === '' || !ctype_digit($item['quantity'])) {
+        $errors['quantity'] = 'Quantity must be a whole number (0 or more).';
+    } elseif ((int)$item['quantity'] > 100000) {
+        $errors['quantity'] = 'Quantity looks too large.';
+    }
+
+    if ($item['unit_price'] === '' || !is_numeric($item['unit_price'])) {
+        $errors['unit_price'] = 'Unit price must be a number.';
+    } elseif ((float)$item['unit_price'] < 0) {
+        $errors['unit_price'] = 'Unit price cannot be negative.';
+    }
+
+    if ($item['min_stock'] === '' || !ctype_digit($item['min_stock'])) {
+        $errors['min_stock'] = 'Minimum stock must be a whole number (0 or more).';
+    }
+
+    // Convert to the types stored in the JSON file.
+    $item['quantity']   = (int)$item['quantity'];
+    $item['unit_price'] = round((float)$item['unit_price'], 2);
+    $item['min_stock']  = (int)$item['min_stock'];
+
+    return [$item, $errors];
+}
+
 // ---- Flash messages ---------------------------------------------------
 function set_flash($message, $type = 'success'){
     $_SESSION['flash'] = ['message' => $message, 'type' => $type];
