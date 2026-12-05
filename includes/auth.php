@@ -57,8 +57,10 @@ function area_roles()
         'inventory'       => ['owner', 'manager', 'engineer'],
         'inventory_edit'  => ['owner', 'manager'],
         'job_orders'      => ['owner', 'manager', 'engineer', 'technical'],
+        'job_orders_manage' => ['owner', 'manager', 'engineer'],
         'purchase_orders' => ['owner', 'manager', 'engineer'],
         'reports'         => ['owner', 'manager', 'engineer', 'technical'],
+        'reports_write'   => ['technical'],
         'my_cars'         => ['customer'],
     ];
 }
@@ -74,8 +76,10 @@ function area_label($area)
         'inventory'       => 'Inventory',
         'inventory_edit'  => 'Inventory Changes',
         'job_orders'      => 'Job Orders',
+        'job_orders_manage' => 'Job Order Control',
         'purchase_orders' => 'Purchase Orders',
         'reports'         => 'Technical Reports',
+        'reports_write'   => 'Technical Report Writing',
         'my_cars'         => 'My Cars',
     ];
 

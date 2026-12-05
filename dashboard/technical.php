@@ -21,12 +21,19 @@ usort($myOrders, function ($a, $b) {
 
 $open       = 0;
 $inProgress = 0;
+$waiting    = 0;
+$completed  = 0;
 foreach ($myOrders as $jo) {
-    if ($jo['status'] === 'Open' || $jo['status'] === 'Assigned') {
+    $status = $jo['status'] ?? '';
+
+    if ($status === 'Open' || $status === 'Assigned') {
         $open++;
-    }
-    if ($jo['status'] === 'In Progress') {
+    } elseif ($status === 'In Progress') {
         $inProgress++;
+    } elseif ($status === 'Waiting for Engineer Review') {
+        $waiting++;
+    } elseif ($status === 'Completed') {
+        $completed++;
     }
 }
 
@@ -43,7 +50,7 @@ require '../includes/header.php';
 </div>
 
 <div class="row g-3 mb-3">
-    <div class="col-6 col-lg-4">
+    <div class="col-6 col-lg-3">
         <div class="card card-hover h-100">
             <div class="card-body stat">
                 <span class="stat-label">Waiting to Start</span>
@@ -52,7 +59,7 @@ require '../includes/header.php';
             </div>
         </div>
     </div>
-    <div class="col-6 col-lg-4">
+    <div class="col-6 col-lg-3">
         <div class="card card-hover h-100">
             <div class="card-body stat">
                 <span class="stat-label">In Progress</span>
@@ -61,13 +68,20 @@ require '../includes/header.php';
             </div>
         </div>
     </div>
-    <div class="col-12 col-lg-4">
+    <div class="col-6 col-lg-3">
+        <div class="card card-hover h-100">
+            <div class="card-body stat">
+                <span class="stat-label">Awaiting Review</span>
+                <span class="stat-value"><?= e($waiting) ?></span>
+                <span class="stat-hint">submitted reports</span>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
         <div class="card card-hover h-100">
             <div class="card-body stat">
                 <span class="stat-label">Completed</span>
-                <span class="stat-value">
-                    <?= e(count($myOrders) - $open - $inProgress) ?>
-                </span>
+                <span class="stat-value"><?= e($completed) ?></span>
                 <span class="stat-hint">finished jobs</span>
             </div>
         </div>
@@ -89,6 +103,7 @@ require '../includes/header.php';
                             <th>Date</th>
                             <th>Complaint</th>
                             <th class="text-end">Status</th>
+                            <th class="text-end">Action</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -96,11 +111,15 @@ require '../includes/header.php';
                             <tr>
                                 <td>#<?= e($jo['id']) ?></td>
                                 <td class="text-soft"><?= e($jo['date']) ?></td>
-                                <td><?= e($jo['complaint']) ?></td>
+                                <td><?= e(shorten($jo['complaint'] ?? '', 60)) ?></td>
                                 <td class="text-end">
                                     <span class="pill <?= e(pill_class($jo['status'])) ?>">
                                         <?= e($jo['status']) ?>
                                     </span>
+                                </td>
+                                <td class="text-end">
+                                    <a class="btn btn-outline-brand btn-sm"
+                                       href="<?= e(url('job-orders/view.php?id=' . (int)$jo['id'])) ?>">Open</a>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
@@ -110,7 +129,7 @@ require '../includes/header.php';
         <?php endif; ?>
 
         <p class="stat-hint mt-3 mb-0">
-            Inspection and report writing arrive in a later phase.
+            Open a job order to start the inspection or write the technical report.
             You cannot start an inspection without an assigned job order.
         </p>
     </div>

@@ -23,7 +23,10 @@ require '../includes/header.php';
         <h3 class="mb-1">Manager Dashboard</h3>
         <p class="text-soft mb-0">Daily workshop operations for <?= e($user['name']) ?>.</p>
     </div>
-    <span class="pill pill-neutral">operational view</span>
+    <div class="d-flex gap-2 align-items-center">
+        <span class="pill pill-neutral">operational view</span>
+        <a class="btn btn-outline-brand btn-sm" href="<?= e(url('job-orders/index.php')) ?>">Job Orders</a>
+    </div>
 </div>
 
 <div class="row g-3 mb-3">

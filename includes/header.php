@@ -44,6 +44,12 @@ $navUser = current_user();
                         <a class="nav-link" href="<?= e(url('dashboard/index.php')) ?>">Dashboard</a>
                     </li>
 
+                    <?php if (can('job_orders')): ?>
+                        <li class="nav-item">
+                            <a class="nav-link" href="<?= e(url('job-orders/index.php')) ?>">Job Orders</a>
+                        </li>
+                    <?php endif; ?>
+
                     <?php if (can('inventory')): ?>
                         <li class="nav-item">
                             <a class="nav-link" href="<?= e(url('inventory/index.php')) ?>">Inventory</a>

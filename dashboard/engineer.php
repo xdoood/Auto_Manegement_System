@@ -83,6 +83,7 @@ require '../includes/header.php';
                         <th>Complaint</th>
                         <th>Technician</th>
                         <th class="text-end">Status</th>
+                        <th class="text-end">Action</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -90,7 +91,7 @@ require '../includes/header.php';
                         <tr>
                             <td>#<?= e($jo['id']) ?></td>
                             <td class="text-soft"><?= e($jo['date']) ?></td>
-                            <td><?= e($jo['complaint']) ?></td>
+                            <td><?= e(shorten($jo['complaint'] ?? '', 48)) ?></td>
                             <td class="text-soft">
                                 <?= $jo['technician_id'] ? 'ID ' . e($jo['technician_id']) : 'unassigned' ?>
                             </td>
@@ -99,6 +100,10 @@ require '../includes/header.php';
                                     <?= e($jo['status']) ?>
                                 </span>
                             </td>
+                            <td class="text-end">
+                                <a class="btn btn-outline-brand btn-sm"
+                                   href="<?= e(url('job-orders/view.php?id=' . (int)$jo['id'])) ?>">Open</a>
+                            </td>
                         </tr>
                     <?php endforeach; ?>
                 </tbody>
@@ -106,7 +111,7 @@ require '../includes/header.php';
         </div>
 
         <p class="stat-hint mt-3 mb-0">
-            Creating job orders and reviewing purchase requisitions arrives in a later phase.
+            Open a job order to assign a technician or review a submitted technical report.
         </p>
     </div>
 </div>

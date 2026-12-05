@@ -372,6 +372,141 @@ function count_by($records, $field)
     return $totals;
 }
 
+// Turn a list of records into ["id" => record] for quick lookups.
+function index_by_id($records)
+{
+    $map = [];
+
+    foreach ($records as $record) {
+        if (is_array($record)) {
+            $map[(int)($record['id'] ?? 0)] = $record;
+        }
+    }
+
+    return $map;
+}
+
+// "Toyota Corolla · ABC-123" for display.
+function car_label($car)
+{
+    if (!is_array($car)) {
+        return 'Unknown vehicle';
+    }
+
+    $label = trim(($car['brand'] ?? '') . ' ' . ($car['model'] ?? ''));
+    $plate = trim((string)($car['plate_number'] ?? ''));
+
+    if ($plate !== '') {
+        $label .= ($label !== '' ? ' · ' : '') . $plate;
+    }
+
+    return $label !== '' ? $label : 'Unknown vehicle';
+}
+
+// Shorten long text so it fits in a table cell.
+function shorten($text, $limit = 60)
+{
+    $text = trim((string)$text);
+
+    if (mb_strlen($text) <= $limit) {
+        return $text;
+    }
+
+    return mb_substr($text, 0, $limit - 1) . '…';
+}
+
+// ---- Job order workflow ------------------------------------------------
+// The statuses a job order moves through, in order.
+function job_statuses()
+{
+    return ['Open', 'Assigned', 'In Progress', 'Waiting for Engineer Review', 'Completed'];
+}
+
+// Check the plain fields of the job order form.
+// Returns [$clean, $errors]. The customer, car and technician records are
+// looked up by the page, because that needs the data files.
+function validate_job_order($input)
+{
+    $clean = [
+        'customer_id'   => trim((string)($input['customer_id'] ?? '')),
+        'car_id'        => trim((string)($input['car_id'] ?? '')),
+        'complaint'     => trim((string)($input['complaint'] ?? '')),
+        'date'          => trim((string)($input['date'] ?? '')),
+        'technician_id' => trim((string)($input['technician_id'] ?? '')),
+    ];
+
+    $errors = [];
+
+    if (!ctype_digit($clean['customer_id'])) {
+        $errors['customer_id'] = 'Choose a customer.';
+    }
+
+    if (!ctype_digit($clean['car_id'])) {
+        $errors['car_id'] = 'Choose the customer\'s vehicle.';
+    }
+
+    if (mb_strlen($clean['complaint']) < 10) {
+        $errors['complaint'] = 'Describe the complaint in at least 10 characters.';
+    } elseif (mb_strlen($clean['complaint']) > 500) {
+        $errors['complaint'] = 'Complaint must not be more than 500 characters.';
+    }
+
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $clean['date'])) {
+        $errors['date'] = 'Enter a valid date (YYYY-MM-DD).';
+    } else {
+        $check = DateTime::createFromFormat('Y-m-d', $clean['date']);
+
+        if (!$check || $check->format('Y-m-d') !== $clean['date']) {
+            $errors['date'] = 'Enter a real calendar date.';
+        } elseif ($clean['date'] > date('Y-m-d')) {
+            $errors['date'] = 'The date cannot be in the future.';
+        }
+    }
+
+    if ($clean['technician_id'] !== '' && !ctype_digit($clean['technician_id'])) {
+        $errors['technician_id'] = 'Choose a valid technical employee.';
+    }
+
+    return [$clean, $errors];
+}
+
+// Check the plain fields of the technical report form.
+function validate_report($input)
+{
+    $clean = [
+        'examination_results' => trim((string)($input['examination_results'] ?? '')),
+        'problems'            => trim((string)($input['problems'] ?? '')),
+        'repairs'             => trim((string)($input['repairs'] ?? '')),
+        'notes'               => trim((string)($input['notes'] ?? '')),
+    ];
+
+    $errors = [];
+
+    if (mb_strlen($clean['examination_results']) < 10) {
+        $errors['examination_results'] = 'Describe the examination in at least 10 characters.';
+    } elseif (mb_strlen($clean['examination_results']) > 2000) {
+        $errors['examination_results'] = 'Examination results must not be more than 2000 characters.';
+    }
+
+    if (mb_strlen($clean['problems']) < 5) {
+        $errors['problems'] = 'List the problems found.';
+    } elseif (mb_strlen($clean['problems']) > 2000) {
+        $errors['problems'] = 'Problems must not be more than 2000 characters.';
+    }
+
+    if (mb_strlen($clean['repairs']) < 5) {
+        $errors['repairs'] = 'Describe the repairs needed.';
+    } elseif (mb_strlen($clean['repairs']) > 2000) {
+        $errors['repairs'] = 'Repairs must not be more than 2000 characters.';
+    }
+
+    if (mb_strlen($clean['notes']) > 1000) {
+        $errors['notes'] = 'Notes must not be more than 1000 characters.';
+    }
+
+    return [$clean, $errors];
+}
+
 // Pick a quiet pill colour for any status text.
 function pill_class($status)
 {
