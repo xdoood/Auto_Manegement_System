@@ -1,0 +1,20 @@
+/* assets/css/style.css
+   Small additions on top of Bootstrap. */
+
+body {
+    background-color: #f5f6f8;
+}
+
+.card {
+    border: 1px solid #e6e8eb;
+    border-radius: .5rem;
+}
+
+.navbar-brand {
+    font-weight: 600;
+}
+
+footer {
+    border-top: 1px solid #e6e8eb;
+    margin-top: 1rem;
+}

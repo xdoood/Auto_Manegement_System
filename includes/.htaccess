@@ -1,0 +1,10 @@
+# Blocks direct HTTP access to PHP files in this folder.
+# The application itself can still include these files internally,
+# because include happens on the server side and does not go through Apache.
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

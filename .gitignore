@@ -1,0 +1,26 @@
+# Sensitive configuration
+.env
+.env.*
+!.env.example
+
+# User data
+/data/*
+!/data/.htaccess
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
+
+# Database dumps
+*.sql
+*.sql.gz
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini

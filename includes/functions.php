@@ -1,0 +1,311 @@
+<?php
+// includes/functions.php
+// Small helper functions used by every page.
+
+// ---- URLs --------------------------------------------------------------
+// Build a full link so pages inside sub-folders still work.
+function url($path = '')
+{
+    return APP_URL . '/' . ltrim($path, '/');
+}
+
+// Send the browser to another page and stop the script.
+function redirect($path)
+{
+    header('Location: ' . url($path));
+    exit;
+}
+
+// ---- HTML escaping -----------------------------------------------------
+// Always use this when printing user data inside HTML.
+function e($value)
+{
+    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+}
+
+// Make sure PHP errors are logged but never printed in the response,
+// so file paths and stack traces stay out of the browser.
+function hide_php_errors()
+{
+    ini_set('display_errors', '0');
+    ini_set('log_errors', '1');
+}
+hide_php_errors();
+
+// ---- JSON storage helpers (temporary "database") -----------------------
+
+// Stop the request when a data file cannot be read correctly.
+// We must never continue with an empty array, because that would look
+// like "the database is empty" and could silently overwrite real data.
+function json_storage_fail($message)
+{
+    error_log($message);
+    http_response_code(500);
+    exit('Storage error. The data file could not be read. Please contact the administrator.');
+}
+
+// Read a JSON file and return it as an array.
+// A missing file is normal (nothing saved yet) and returns [].
+function read_json($file)
+{
+    $path = DATA_PATH . '/' . $file;
+
+    if (!file_exists($path)) {
+        return [];
+    }
+
+    // Shared lock: other readers may read, writers must wait.
+    $handle = @fopen($path, 'r');
+    if ($handle === false) {
+        json_storage_fail('read_json: could not open ' . $path);
+    }
+
+    flock($handle, LOCK_SH);
+
+    $content = '';
+    while (!feof($handle)) {
+        $chunk = fread($handle, 8192);
+        if ($chunk === false) {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+            json_storage_fail('read_json: read error in ' . $path);
+        }
+        $content .= $chunk;
+    }
+
+    flock($handle, LOCK_UN);
+    fclose($handle);
+
+    $data = json_decode($content, true);
+
+    if (json_last_error() !== JSON_ERROR_NONE) {
+        json_storage_fail('read_json: invalid JSON in ' . $path . ' - ' . json_last_error_msg());
+    }
+
+    if (!is_array($data)) {
+        json_storage_fail('read_json: JSON root is not an array in ' . $path);
+    }
+
+    return $data;
+}
+
+// Write an array back to a JSON file.
+// Returns true on success, false on failure.
+function write_json($file, $data)
+{
+    $path = DATA_PATH . '/' . $file;
+
+    $json = json_encode($data, JSON_PRETTY_PRINT);
+    if ($json === false) {
+        error_log('write_json: could not encode data for ' . $path . ' - ' . json_last_error_msg());
+        return false;
+    }
+
+    // Exclusive lock: no other read/write happens while we write.
+    $result = @file_put_contents($path, $json, LOCK_EX);
+
+    if ($result === false) {
+        error_log('write_json: could not write ' . $path);
+        return false;
+    }
+
+    return true;
+}
+
+// Read-modify-write one JSON file while holding a single exclusive lock.
+//
+// $file      - file name inside data/
+// $modifier  - function that receives the current records by reference and
+//              returns true when the file should be saved, false to cancel.
+//
+// Returns ['ok' => bool, 'error' => string|null].
+// The lock is held from read to write, so two requests cannot overwrite
+// each other's changes or allocate the same id.
+function update_json($file, $modifier)
+{
+    $path = DATA_PATH . '/' . $file;
+
+    // 'c+' creates the file if missing, and lets us read and write.
+    $handle = @fopen($path, 'c+');
+    if ($handle === false) {
+        error_log('update_json: could not open ' . $path);
+        return ['ok' => false, 'error' => 'storage'];
+    }
+
+    if (!flock($handle, LOCK_EX)) {
+        fclose($handle);
+        error_log('update_json: could not lock ' . $path);
+        return ['ok' => false, 'error' => 'storage'];
+    }
+
+    // ---- read (inside the lock) ---------------------------------------
+    $content = '';
+    while (!feof($handle)) {
+        $chunk = fread($handle, 8192);
+        if ($chunk === false) {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+            error_log('update_json: read error in ' . $path);
+            return ['ok' => false, 'error' => 'storage'];
+        }
+        $content .= $chunk;
+    }
+
+    // An empty file is only valid when the file is new (size 0).
+    $records = [];
+    if (trim($content) !== '') {
+        $decoded = json_decode($content, true);
+
+        if (json_last_error() !== JSON_ERROR_NONE || !is_array($decoded)) {
+            // Never treat corrupt data as an empty database.
+            flock($handle, LOCK_UN);
+            fclose($handle);
+            error_log('update_json: invalid JSON in ' . $path . ' - ' . json_last_error_msg());
+            return ['ok' => false, 'error' => 'storage'];
+        }
+
+        $records = $decoded;
+    }
+
+    // ---- modify (inside the lock) -------------------------------------
+    $result = $modifier($records);
+    if ($result !== true) {
+        // Cancelled by the modifier. Nothing is written.
+        flock($handle, LOCK_UN);
+        fclose($handle);
+        return ['ok' => true, 'error' => null];
+    }
+
+    // ---- write (inside the lock) --------------------------------------
+    $json = json_encode($records, JSON_PRETTY_PRINT);
+    if ($json === false) {
+        flock($handle, LOCK_UN);
+        fclose($handle);
+        error_log('update_json: could not encode ' . $path);
+        return ['ok' => false, 'error' => 'storage'];
+    }
+
+    if (!rewind($handle)) {
+        flock($handle, LOCK_UN);
+        fclose($handle);
+        error_log('update_json: could not rewind ' . $path);
+        return ['ok' => false, 'error' => 'storage'];
+    }
+
+    // Cut the old content, otherwise leftovers stay after the new JSON.
+    if (!ftruncate($handle, 0)) {
+        flock($handle, LOCK_UN);
+        fclose($handle);
+        error_log('update_json: could not truncate ' . $path);
+        return ['ok' => false, 'error' => 'storage'];
+    }
+
+    $written = fwrite($handle, $json);
+    if ($written === false || $written !== strlen($json)) {
+        flock($handle, LOCK_UN);
+        fclose($handle);
+        error_log('update_json: short write in ' . $path);
+        return ['ok' => false, 'error' => 'storage'];
+    }
+
+    fflush($handle);
+
+    flock($handle, LOCK_UN);
+    fclose($handle);
+
+    return ['ok' => true, 'error' => null];
+}
+
+// ---- CSRF token -------------------------------------------------------
+function csrf_token()
+{
+    if (empty($_SESSION['csrf'])) {
+        $_SESSION['csrf'] = bin2hex(random_bytes(16));
+    }
+    return $_SESSION['csrf'];
+}
+
+// Stop the request if the submitted token does not match.
+// Both tokens must exist and be non-empty before we compare them.
+function csrf_check()
+{
+    $sessionToken = $_SESSION['csrf'] ?? '';
+    $postedToken  = $_POST['csrf'] ?? '';
+
+    $valid = is_string($sessionToken) && $sessionToken !== ''
+             && is_string($postedToken) && $postedToken !== ''
+             && hash_equals($sessionToken, $postedToken);
+
+    if (!$valid) {
+        http_response_code(403);
+        exit('Invalid request. Please go back and try again.');
+    }
+}
+
+// ---- Records -----------------------------------------------------------
+// Read a POST field as a plain string.
+// A missing value, or an array sent by an attacker (e.g. "username[]=x"),
+// returns '' so string functions never receive the wrong type.
+function post_string($key)
+{
+    $value = $_POST[$key] ?? '';
+    return is_string($value) ? $value : '';
+}
+
+// Find one record by its "id" field. Returns null when not found.
+function find_by_id($records, $id)
+{
+    foreach ($records as $record) {
+        if ((int)$record['id'] === (int)$id) {
+            return $record;
+        }
+    }
+    return null;
+}
+
+// Next free numeric id for a list of records (1 when the list is empty).
+function next_id($records)
+{
+    $max = 0;
+    foreach ($records as $record) {
+        $id = (int)($record['id'] ?? 0);
+        if ($id > $max) {
+            $max = $id;
+        }
+    }
+    return $max + 1;
+}
+
+// ---- Roles -------------------------------------------------------------
+// All roles in the system. Used for validation and for display labels.
+function all_roles()
+{
+    return ['owner', 'manager', 'admin', 'engineer', 'technical', 'customer'];
+}
+
+// Turn "technical" into "Technical Employee" for display.
+function role_label($role)
+{
+    $labels = [
+        'owner'     => 'Owner',
+        'manager'   => 'Manager',
+        'admin'     => 'Admin',
+        'engineer'  => 'Engineer',
+        'technical' => 'Technical Employee',
+        'customer'  => 'Customer',
+    ];
+
+    return $labels[$role] ?? ucfirst((string)$role);
+}
+
+// ---- Flash messages ---------------------------------------------------
+function set_flash($message, $type = 'success'){
+    $_SESSION['flash'] = ['message' => $message, 'type' => $type];
+}
+
+function get_flash()
+{
+    $flash = $_SESSION['flash'] ?? null;
+    unset($_SESSION['flash']);
+    return $flash;
+}
