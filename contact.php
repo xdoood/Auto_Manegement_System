@@ -9,9 +9,9 @@ $sent = false;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check();
 
-    $form['name']    = trim($_POST['name'] ?? '');
-    $form['email']   = trim($_POST['email'] ?? '');
-    $form['message'] = trim($_POST['message'] ?? '');
+    $form['name']    = trim(post_string('name'));
+    $form['email']   = trim(post_string('email'));
+    $form['message'] = trim(post_string('message'));
 
     // Backend validation — never trust the browser.
     if (mb_strlen($form['name']) < 3) {
@@ -26,17 +26,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!$errors) {
         // No email sending is configured yet, so the message is saved to a file
-        // instead of being lost.
-        $messages = read_json('messages.json');
-        $messages[] = [
-            'id'      => count($messages) + 1,
-            'name'    => $form['name'],
-            'email'   => $form['email'],
-            'message' => $form['message'],
-            'date'    => date('Y-m-d H:i:s'),
-        ];
+        // instead of being lost. Wrapped in update_json so concurrent
+        // submissions cannot overwrite each other.
+        $saved = false;
 
-        if (write_json('messages.json', $messages)) {
+        $result = update_json('messages.json', function (&$messages) use ($form, &$saved) {
+            $messages[] = [
+                'id'      => next_id($messages),
+                'name'    => $form['name'],
+                'email'   => $form['email'],
+                'message' => $form['message'],
+                'date'    => date('Y-m-d H:i:s'),
+            ];
+            $saved = true;
+            return true;
+        });
+
+        if ($result['ok'] && $saved) {
             $sent = true;
             $form = ['name' => '', 'email' => '', 'message' => ''];
         } else {
@@ -101,7 +107,7 @@ require 'includes/header.php';
                         <textarea name="message" rows="4" class="form-control"><?= e($form['message']) ?></textarea>
                     </div>
 
-                    <button class="btn btn-dark">Send Message</button>
+                    <button class="btn btn-brand">Send Message</button>
                 </form>
             </div>
         </div>

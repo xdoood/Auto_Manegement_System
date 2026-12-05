@@ -298,6 +298,101 @@ function role_label($role)
     return $labels[$role] ?? ucfirst((string)$role);
 }
 
+// ---- Display helpers ---------------------------------------------------
+// Format a number as money, e.g. 1234.5 -> "1,234.50 EGP".
+function money($amount)
+{
+    return number_format((float)$amount, 2) . ' EGP';
+}
+
+// Count records where $field equals $value.
+function count_where($records, $field, $value)
+{
+    $total = 0;
+    foreach ($records as $record) {
+        if (($record[$field] ?? null) === $value) {
+            $total++;
+        }
+    }
+    return $total;
+}
+
+// Sum one numeric field over a list of records.
+function sum_field($records, $field)
+{
+    $total = 0;
+    foreach ($records as $record) {
+        $total += (float)($record[$field] ?? 0);
+    }
+    return $total;
+}
+
+// Stock status of an inventory item: out, low or ok.
+function stock_status($item)
+{
+    $quantity = (int)($item['quantity'] ?? 0);
+    $minimum  = (int)($item['min_stock'] ?? 0);
+
+    if ($quantity <= 0) {
+        return 'out';
+    }
+    if ($quantity <= $minimum) {
+        return 'low';
+    }
+    return 'ok';
+}
+
+// Human label for a stock status.
+function stock_label($status)
+{
+    $labels = ['ok' => 'Available', 'low' => 'Low Stock', 'out' => 'Out of Stock'];
+    return $labels[$status] ?? 'Unknown';
+}
+
+// How many inventory items are at or below their minimum stock level.
+function count_low_stock($items)
+{
+    $total = 0;
+    foreach ($items as $item) {
+        if (stock_status($item) !== 'ok') {
+            $total++;
+        }
+    }
+    return $total;
+}
+
+// Group records by one field, e.g. count job orders per status.
+function count_by($records, $field)
+{
+    $totals = [];
+    foreach ($records as $record) {
+        $key = $record[$field] ?? 'Unknown';
+        $totals[$key] = ($totals[$key] ?? 0) + 1;
+    }
+    return $totals;
+}
+
+// Pick a quiet pill colour for any status text.
+function pill_class($status)
+{
+    $status = strtolower(trim((string)$status));
+
+    if (in_array($status, ['completed', 'issued', 'approved', 'active', 'ok', 'available'], true)) {
+        return 'pill-ok';
+    }
+    if (in_array($status, ['pending', 'waiting for engineer review', 'low', 'low stock', 'assigned'], true)) {
+        return 'pill-warn';
+    }
+    if (in_array($status, ['rejected', 'cancelled', 'inactive', 'out', 'out of stock'], true)) {
+        return 'pill-bad';
+    }
+    if (in_array($status, ['in progress', 'open'], true)) {
+        return 'pill-info';
+    }
+
+    return 'pill-neutral';
+}
+
 // ---- Flash messages ---------------------------------------------------
 function set_flash($message, $type = 'success'){
     $_SESSION['flash'] = ['message' => $message, 'type' => $type];

@@ -247,7 +247,7 @@ require 'includes/header.php';
                         a lowercase letter, a number and a special character.
                     </p>
 
-                    <button class="btn btn-dark w-100">Register</button>
+                    <button class="btn btn-brand w-100">Register</button>
                 </form>
 
                 <hr>

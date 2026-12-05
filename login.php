@@ -87,7 +87,7 @@ require 'includes/header.php';
                         <input type="password" name="password" class="form-control">
                     </div>
 
-                    <button class="btn btn-dark w-100">Login</button>
+                    <button class="btn btn-brand w-100">Login</button>
                 </form>
 
                 <hr>
