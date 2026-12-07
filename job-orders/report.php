@@ -32,7 +32,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'start') 
             }
 
             if (($row['status'] ?? '') !== 'Assigned'
-                || (int)($row['technician_id'] ?? 0) !== (int)$user['id']) {
+                || (int)($row['technician_id'] ?? 0) !== (int)$user['id']
+            ) {
                 return false;
             }
 
@@ -66,9 +67,11 @@ foreach (read_json('reports.json') as $row) {
 // A report can only be saved while the job is still In Progress. Posting to a
 // job that already moved on is refused with a message instead of silently
 // ignoring the request.
-if ($_SERVER['REQUEST_METHOD'] === 'POST'
+if (
+    $_SERVER['REQUEST_METHOD'] === 'POST'
     && post_string('action') === 'save'
-    && $status !== 'In Progress') {
+    && $status !== 'In Progress'
+) {
     csrf_check();
     set_flash('This job order is no longer open for a report.', 'warning');
     redirect('job-orders/view.php?id=' . $id);
@@ -166,9 +169,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
         // Read the job order again: it may have changed while the form was open.
         $fresh = find_by_id(read_json('job_orders.json'), $id);
 
-        if (!$fresh
+        if (
+            !$fresh
             || ($fresh['status'] ?? '') !== 'In Progress'
-            || (int)($fresh['technician_id'] ?? 0) !== (int)$user['id']) {
+            || (int)($fresh['technician_id'] ?? 0) !== (int)$user['id']
+        ) {
             $errors['general'] = 'This job order is no longer open for a report. Reload the page.';
         } else {
             // ---- Step 1: decide the report ID and its revision -----------
@@ -184,10 +189,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
             if ($existing) {
                 // A revision only counts when the content really changed.
                 $changed = ($existing['examination_results'] ?? '') !== $clean['examination_results']
-                        || ($existing['problems'] ?? '') !== $clean['problems']
-                        || ($existing['repairs'] ?? '') !== $clean['repairs']
-                        || ($existing['notes'] ?? '') !== $clean['notes']
-                        || ($existing['spare_parts'] ?? []) != $spareParts;
+                    || ($existing['problems'] ?? '') !== $clean['problems']
+                    || ($existing['repairs'] ?? '') !== $clean['repairs']
+                    || ($existing['notes'] ?? '') !== $clean['notes']
+                    || ($existing['spare_parts'] ?? []) != $spareParts;
 
                 $targetRevision = $changed ? $reportRevision + 1 : $reportRevision;
                 $reportId       = (int)($existing['id'] ?? 0);
@@ -215,8 +220,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
             $reportChanged    = $existing ? $changed : true;
 
             $prResult = update_json('purchase_requisitions.json', function (&$requisitions) use (
-                $reportId, $id, $user, $spareParts, $targetRevision, $reportChanged,
-                &$requisitionError, &$requisitionId
+                $reportId,
+                $id,
+                $user,
+                $spareParts,
+                $targetRevision,
+                $reportChanged,
+                &$requisitionError,
+                &$requisitionId
             ) {
                 $now = date('Y-m-d H:i:s');
 
@@ -244,15 +255,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
                     // waiting, so it stays exactly as it is. This covers a
                     // resubmit after a failed save, and requests saved before
                     // the report revision was recorded on them.
-                    if (!$reportChanged
+                    if (
+                        !$reportChanged
                         && ($requisition['status'] ?? '') === 'Pending'
-                        && ($requisition['items'] ?? []) == $spareParts) {
+                        && ($requisition['items'] ?? []) == $spareParts
+                    ) {
                         return true;
                     }
 
                     // Already revised for exactly this report revision: a
                     // resubmit after a failed save must not bump it again.
-                    if ((int)($requisition['source_report_revision'] ?? 0) === $targetRevision) {
+                    if ((int)($requisition['source_report_revision'] ?? 0) === $targetRevision
+                        && ($requisition['items'] ?? []) == $spareParts) {
                         return true;
                     }
 
@@ -264,10 +278,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
                         && (int)($last['revision'] ?? 0) === (int)($requisition['revision'] ?? 1)
                         && (string)($last['decided_at'] ?? '') === (string)($requisition['decided_at'] ?? '');
 
-                    if (!$alreadyLogged
+                    if (
+                        !$alreadyLogged
                         && (!empty($requisition['decided_by'])
                             || !empty($requisition['decided_at'])
-                            || in_array($requisition['status'] ?? '', ['Rejected', 'Approved', 'Cancelled'], true))) {
+                            || in_array($requisition['status'] ?? '', ['Rejected', 'Approved', 'Cancelled'], true))
+                    ) {
                         $history[] = [
                             'revision'          => (int)($requisition['revision'] ?? 1),
                             'status'            => $requisition['status'] ?? '',
@@ -340,7 +356,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
             } else {
                 // ---- Step 3: save the report -----------------------------
                 $result = update_json('reports.json', function (&$reports) use (
-                    $id, $user, $clean, $spareParts, $reportDate, $reportId, $targetRevision, &$saved
+                    $id,
+                    $user,
+                    $clean,
+                    $spareParts,
+                    $reportDate,
+                    $reportId,
+                    $targetRevision,
+                    &$saved
                 ) {
                     foreach ($reports as $index => $row) {
                         if ((int)($row['job_order_id'] ?? 0) !== $id) {
@@ -397,7 +420,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
                             }
 
                             if (($row['status'] ?? '') !== 'In Progress'
-                                || (int)($row['technician_id'] ?? 0) !== (int)$user['id']) {
+                                || (int)($row['technician_id'] ?? 0) !== (int)$user['id']
+                            ) {
                                 return false;
                             }
 
@@ -421,7 +445,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
                             $stock = (int)($freshInventory[(int)$part['item_id']]['quantity'] ?? 0);
                             if ((int)$part['quantity'] > $stock) {
                                 $shortages[] = $part['name'] . ' needs ' . (int)$part['quantity']
-                                             . ', only ' . $stock . ' in stock';
+                                    . ', only ' . $stock . ' in stock';
                             }
                         }
 
@@ -479,7 +503,7 @@ require '../includes/header.php';
     <div class="d-flex gap-2">
         <span class="pill <?= e(pill_class($status)) ?>"><?= e($status) ?></span>
         <a class="btn btn-outline-brand btn-sm"
-           href="<?= e(url('job-orders/view.php?id=' . $id)) ?>">Back to Job Order</a>
+            href="<?= e(url('job-orders/view.php?id=' . $id)) ?>">Back to Job Order</a>
     </div>
 </div>
 
@@ -531,7 +555,7 @@ require '../includes/header.php';
                     <div class="col-12">
                         <label class="form-label">Examination Results</label>
                         <textarea name="examination_results" rows="3" class="form-control"
-                                  placeholder="What did you inspect and measure?"><?= e($form['examination_results']) ?></textarea>
+                            placeholder="What did you inspect and measure?"><?= e($form['examination_results']) ?></textarea>
                         <?php if (isset($errors['examination_results'])): ?>
                             <div class="text-danger small mt-1"><?= e($errors['examination_results']) ?></div>
                         <?php endif; ?>
@@ -540,7 +564,7 @@ require '../includes/header.php';
                     <div class="col-md-6">
                         <label class="form-label">Problems Found</label>
                         <textarea name="problems" rows="3" class="form-control"
-                                  placeholder="What is wrong with the vehicle?"><?= e($form['problems']) ?></textarea>
+                            placeholder="What is wrong with the vehicle?"><?= e($form['problems']) ?></textarea>
                         <?php if (isset($errors['problems'])): ?>
                             <div class="text-danger small mt-1"><?= e($errors['problems']) ?></div>
                         <?php endif; ?>
@@ -549,7 +573,7 @@ require '../includes/header.php';
                     <div class="col-md-6">
                         <label class="form-label">Repairs Needed</label>
                         <textarea name="repairs" rows="3" class="form-control"
-                                  placeholder="What has to be repaired or replaced?"><?= e($form['repairs']) ?></textarea>
+                            placeholder="What has to be repaired or replaced?"><?= e($form['repairs']) ?></textarea>
                         <?php if (isset($errors['repairs'])): ?>
                             <div class="text-danger small mt-1"><?= e($errors['repairs']) ?></div>
                         <?php endif; ?>
@@ -577,7 +601,9 @@ require '../includes/header.php';
                                                 <select name="part_item[]" class="form-select form-select-sm">
                                                     <option value="">No item</option>
                                                     <?php foreach ($inventory as $item): ?>
-                                                        <?php if (($item['status'] ?? 'active') === 'archived') { continue; } ?>
+                                                        <?php if (($item['status'] ?? 'active') === 'archived') {
+                                                            continue;
+                                                        } ?>
                                                         <option value="<?= e($item['id']) ?>"
                                                             <?= (string)$row['item_id'] === (string)$item['id'] ? 'selected' : '' ?>>
                                                             <?= e($item['name']) ?>
@@ -588,7 +614,7 @@ require '../includes/header.php';
                                             </td>
                                             <td>
                                                 <input type="number" name="part_qty[]" class="form-control form-control-sm"
-                                                       min="1" value="<?= e($row['quantity']) ?>" placeholder="0">
+                                                    min="1" value="<?= e($row['quantity']) ?>" placeholder="0">
                                             </td>
                                         </tr>
                                     <?php endforeach; ?>
@@ -605,7 +631,7 @@ require '../includes/header.php';
                     <div class="col-12">
                         <label class="form-label">Notes (optional)</label>
                         <textarea name="notes" rows="2" class="form-control"
-                                  placeholder="Anything else the engineer should know."><?= e($form['notes']) ?></textarea>
+                            placeholder="Anything else the engineer should know."><?= e($form['notes']) ?></textarea>
                         <?php if (isset($errors['notes'])): ?>
                             <div class="text-danger small mt-1"><?= e($errors['notes']) ?></div>
                         <?php endif; ?>

@@ -1112,6 +1112,205 @@ function approval_type_label($type)
     return $types[$type] ?? ucfirst((string)$type);
 }
 
+// ---- Phase 8: service history and maintenance reminders -----------------
+// A vehicle's service history is not stored anywhere. It is built from the
+// job orders that are really finished, so there is only one source of truth.
+
+// The day a job order was closed. Older records have no completed_at.
+function job_completed_date($order)
+{
+    $completedAt = trim((string)($order['completed_at'] ?? ''));
+
+    if ($completedAt !== '') {
+        return substr($completedAt, 0, 10);
+    }
+
+    return (string)($order['date'] ?? '');
+}
+
+// Only a Completed job order is a service record. Waiting for Engineer
+// Review or Approved are not finished work and are never counted.
+function service_history_for_car($carId, $jobOrders, $reports)
+{
+    // Reports are looked up by job order id.
+    $reportsByJob = [];
+    foreach ($reports as $report) {
+        if (is_array($report)) {
+            $reportsByJob[(int)($report['job_order_id'] ?? 0)] = $report;
+        }
+    }
+
+    $records = [];
+
+    foreach ($jobOrders as $order) {
+        if (!is_array($order)) {
+            continue;
+        }
+        if ((int)($order['car_id'] ?? 0) !== (int)$carId) {
+            continue;
+        }
+        if (($order['status'] ?? '') !== 'Completed') {
+            continue;
+        }
+
+        // A job can be closed without a technical report.
+        $report = $reportsByJob[(int)($order['id'] ?? 0)] ?? null;
+
+        $records[] = [
+            'job_order_id'        => (int)($order['id'] ?? 0),
+            'report_id'           => (int)($report['id'] ?? 0),
+            'date'                => job_completed_date($order),
+            'complaint'           => (string)($order['complaint'] ?? ''),
+            'examination_results' => (string)($report['examination_results'] ?? ''),
+            'problems'            => (string)($report['problems'] ?? ''),
+            'repairs'             => (string)($report['repairs'] ?? ''),
+            'spare_parts'         => is_array($report['spare_parts'] ?? null) ? $report['spare_parts'] : [],
+            'notes'               => (string)($report['notes'] ?? ''),
+            'technician_id'       => (int)($order['technician_id'] ?? 0),
+        ];
+    }
+
+    // Newest first. Two jobs closed the same day fall back to the job id.
+    usort($records, function ($a, $b) {
+        $byDate = strcmp((string)$b['date'], (string)$a['date']);
+
+        return $byDate !== 0 ? $byDate : ((int)$b['job_order_id'] <=> (int)$a['job_order_id']);
+    });
+
+    return $records;
+}
+
+// The date of the last finished service, or '' when there is none.
+function last_service_date($records)
+{
+    $latest = '';
+
+    foreach ($records as $record) {
+        $date = (string)($record['date'] ?? '');
+        if ($date !== '' && $date > $latest) {
+            $latest = $date;
+        }
+    }
+
+    return $latest;
+}
+
+// Add months to a date without the end-of-month surprise.
+// 2026-08-31 + 6 months is 2027-02-28, not 2027-03-03.
+function add_months($date, $months)
+{
+    $day = (int)substr((string)$date, 8, 2);
+    if ($day < 1) {
+        $day = 1;
+    }
+
+    // Add from the first of the month, then put the day back.
+    $firstOfMonth = substr((string)$date, 0, 7) . '-01';
+    $target       = strtotime('+' . (int)$months . ' months', strtotime($firstOfMonth));
+
+    if ($target === false) {
+        return (string)$date;
+    }
+
+    $daysInTarget = (int)date('t', $target);
+    if ($day > $daysInTarget) {
+        $day = $daysInTarget;
+    }
+
+    return date('Y-m', $target) . '-' . str_pad((string)$day, 2, '0', STR_PAD_LEFT);
+}
+
+// How often the vehicle should be serviced, in months.
+// The default is 6. Anything outside 1-60 falls back to the default.
+function service_interval_months($car)
+{
+    $default = 6;
+    $raw     = trim((string)($car['service_interval_months'] ?? ''));
+
+    if ($raw === '' || !ctype_digit($raw)) {
+        return $default;
+    }
+
+    $months = (int)$raw;
+
+    if ($months < 1 || $months > 60) {
+        return $default;
+    }
+
+    return $months;
+}
+
+// When the next service is due, or '' when the vehicle was never serviced.
+function next_service_due($car, $records)
+{
+    $last = last_service_date($records);
+
+    if ($last === '') {
+        return '';
+    }
+
+    return add_months($last, service_interval_months($car));
+}
+
+// Whole days until the next service. Negative means overdue, null means
+// there is no due date because the vehicle has no finished service.
+// $today is passed by the tests so the result never depends on the clock.
+function days_until_due($car, $records, $today = null)
+{
+    $due = next_service_due($car, $records);
+
+    if ($due === '') {
+        return null;
+    }
+
+    if ($today === null) {
+        $today = date('Y-m-d');
+    }
+
+    $dueAt   = strtotime($due . ' 00:00:00');
+    $todayAt = strtotime((string)$today . ' 00:00:00');
+
+    if ($dueAt === false || $todayAt === false) {
+        return null;
+    }
+
+    return (int)round(($dueAt - $todayAt) / 86400);
+}
+
+// Not scheduled / Overdue / Due soon (next 30 days) / Upcoming.
+function reminder_status($car, $records, $today = null)
+{
+    $days = days_until_due($car, $records, $today);
+
+    if ($days === null) {
+        return 'Not scheduled';
+    }
+    if ($days < 0) {
+        return 'Overdue';
+    }
+    if ($days <= 30) {
+        return 'Due soon';
+    }
+
+    return 'Upcoming';
+}
+
+// Bootstrap pill colour for a reminder status.
+function reminder_pill_class($status)
+{
+    if ($status === 'Overdue') {
+        return 'pill-bad';
+    }
+    if ($status === 'Due soon') {
+        return 'pill-warn';
+    }
+    if ($status === 'Upcoming') {
+        return 'pill-ok';
+    }
+
+    return 'pill-neutral';
+}
+
 // ---- Flash messages ---------------------------------------------------
 function set_flash($message, $type = 'success'){
     $_SESSION['flash'] = ['message' => $message, 'type' => $type];

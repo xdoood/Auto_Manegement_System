@@ -14,6 +14,10 @@ foreach (read_json('cars.json') as $car) {
     }
 }
 
+// Phase 8: each card shows when the next service is due.
+$jobOrders = read_json('job_orders.json');
+$reports   = read_json('reports.json');
+
 $pageTitle = 'My Cars';
 require '../includes/header.php';
 ?>
@@ -30,10 +34,21 @@ require '../includes/header.php';
         <?php foreach ($cars as $car): ?>
             <div class="col-md-6">
                 <div class="card h-100">
+                    <?php
+                    // Reminder values for this vehicle only.
+                    $carHistory = service_history_for_car((int)$car['id'], $jobOrders, $reports);
+                    $carDue     = next_service_due($car, $carHistory);
+                    $carStatus  = reminder_status($car, $carHistory);
+                    ?>
                     <div class="card-body">
-                        <h6 class="card-title mb-1">
-                            <?= e($car['brand']) ?> <?= e($car['model']) ?>
-                        </h6>
+                        <div class="d-flex justify-content-between align-items-start">
+                            <h6 class="card-title mb-1">
+                                <?= e($car['brand']) ?> <?= e($car['model']) ?>
+                            </h6>
+                            <span class="pill <?= e(reminder_pill_class($carStatus)) ?>">
+                                <?= e($carStatus) ?>
+                            </span>
+                        </div>
                         <p class="text-muted small mb-3">
                             Car ID: <?= e($car['id']) ?>
                         </p>
@@ -42,11 +57,17 @@ require '../includes/header.php';
                             <li><strong>Year:</strong> <?= e($car['year']) ?></li>
                             <li><strong>Plate Number:</strong> <?= e($car['plate_number']) ?></li>
                             <li><strong>Color:</strong> <?= e($car['color'] ?? '-') ?></li>
+                            <li><strong>Next Service:</strong> <?= e($carDue !== '' ? $carDue : 'not scheduled') ?></li>
                         </ul>
 
                         <?php if (!empty($car['notes'])): ?>
                             <p class="text-muted small mt-3 mb-0"><?= e($car['notes']) ?></p>
                         <?php endif; ?>
+
+                        <a class="btn btn-outline-brand btn-sm mt-3"
+                           href="<?= e(url('cars/view.php?id=' . (int)$car['id'])) ?>">
+                            View History
+                        </a>
                     </div>
                 </div>
             </div>

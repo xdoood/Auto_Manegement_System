@@ -67,6 +67,9 @@ function area_roles()
         'reports'         => ['owner', 'manager', 'engineer', 'technical'],
         'reports_write'   => ['technical'],
         'my_cars'         => ['customer'],
+        // Phase 8: vehicle service history and maintenance reminders.
+        'service_history'       => ['owner', 'manager', 'engineer'],
+        'service_interval_edit' => ['owner', 'manager', 'engineer'],
     ];
 }
 
@@ -91,6 +94,8 @@ function area_label($area)
         'reports'         => 'Technical Reports',
         'reports_write'   => 'Technical Report Writing',
         'my_cars'         => 'My Cars',
+        'service_history'       => 'Vehicles',
+        'service_interval_edit' => 'Service Interval',
     ];
 
     return $labels[$area] ?? ucfirst((string)$area);

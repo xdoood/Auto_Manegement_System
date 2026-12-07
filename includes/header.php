@@ -62,6 +62,12 @@ $navUser = current_user();
                         </li>
                     <?php endif; ?>
 
+                    <?php if (can('service_history')): ?>
+                        <li class="nav-item">
+                            <a class="nav-link" href="<?= e(url('cars/index.php')) ?>">Vehicles</a>
+                        </li>
+                    <?php endif; ?>
+
                     <?php if (can('approvals_view')): ?>
                         <li class="nav-item">
                             <a class="nav-link" href="<?= e(url('approvals/index.php')) ?>">Approvals</a>

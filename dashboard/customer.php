@@ -29,6 +29,36 @@ usort($myOrders, function ($a, $b) {
 $lastVisit = $myOrders[0] ?? null;
 $completed = count_where($myOrders, 'status', 'Completed');
 
+// Phase 8: one reminder per vehicle, from the combined service history.
+$reports = read_json('reports.json');
+
+$carReminders = [];
+$overdueCount = 0;
+$dueSoonCount = 0;
+$nextDueDate  = '';
+
+foreach ($myCars as $car) {
+    $carHistory = service_history_for_car((int)($car['id'] ?? 0), $myOrders, $reports);
+    $carDue     = next_service_due($car, $carHistory);
+    $carStatus  = reminder_status($car, $carHistory);
+
+    if ($carStatus === 'Overdue') {
+        $overdueCount++;
+    } elseif ($carStatus === 'Due soon') {
+        $dueSoonCount++;
+    }
+
+    if ($carDue !== '' && ($nextDueDate === '' || $carDue < $nextDueDate)) {
+        $nextDueDate = $carDue;
+    }
+
+    $carReminders[] = [
+        'car'    => $car,
+        'due'    => $carDue,
+        'status' => $carStatus,
+    ];
+}
+
 $pageTitle = 'Customer Dashboard';
 require '../includes/header.php';
 ?>
@@ -40,6 +70,23 @@ require '../includes/header.php';
     </div>
     <a class="btn btn-outline-brand btn-sm" href="<?= e(url('customers/my-cars.php')) ?>">My Cars</a>
 </div>
+
+<?php if ($overdueCount > 0 || $dueSoonCount > 0): ?>
+    <div class="alert alert-<?= $overdueCount > 0 ? 'danger' : 'warning' ?>">
+        <?php if ($overdueCount > 0): ?>
+            <?= e($overdueCount) ?> of your <?= $overdueCount === 1 ? 'vehicles is' : 'vehicles are' ?> overdue for service.
+        <?php else: ?>
+            <?= e($dueSoonCount) ?> of your <?= $dueSoonCount === 1 ? 'vehicles is' : 'vehicles are' ?> due for service within 30 days.
+        <?php endif; ?>
+        <?php if ($nextDueDate !== ''): ?>
+            The earliest due date is <?= e($nextDueDate) ?>.
+        <?php endif; ?>
+    </div>
+<?php elseif ($myCars && $nextDueDate !== ''): ?>
+    <div class="alert alert-info py-2">
+        Your next service is due on <?= e($nextDueDate) ?>.
+    </div>
+<?php endif; ?>
 
 <div class="row g-3 mb-3">
     <div class="col-6 col-lg-3">
@@ -85,8 +132,7 @@ require '../includes/header.php';
 </div>
 
 <div class="row g-3">
-    <div class="col-lg-7">
-        <div class="card h-100">
+    <div class="col-lg-7">        <div class="card h-100">
             <div class="card-body">
                 <h6 class="section-title">Visit History</h6>
 
@@ -133,25 +179,29 @@ require '../includes/header.php';
                     <p class="text-soft mb-0">You have no vehicles registered yet.</p>
                 <?php else: ?>
                     <ul class="list-unstyled mb-0">
-                        <?php foreach ($myCars as $car): ?>
+                        <?php foreach ($carReminders as $reminder): ?>
                             <li class="py-2 border-bottom" style="border-color: #f0f2f5 !important;">
                                 <div class="d-flex justify-content-between align-items-start">
                                     <div>
-                                        <div><?= e($car['brand']) ?> <?= e($car['model']) ?></div>
+                                        <div><?= e($reminder['car']['brand']) ?> <?= e($reminder['car']['model']) ?></div>
                                         <div class="stat-hint">
-                                            <?= e($car['plate_number']) ?> · <?= e($car['year']) ?>
+                                            <?= e($reminder['car']['plate_number']) ?> · <?= e($reminder['car']['year']) ?>
+                                        </div>
+                                        <div class="stat-hint">
+                                            Service: <?= e($reminder['due'] !== '' ? 'due ' . $reminder['due'] : 'not scheduled') ?>
                                         </div>
                                     </div>
-                                    <span class="pill pill-neutral">ID <?= e($car['id']) ?></span>
+                                    <span class="pill <?= e(reminder_pill_class($reminder['status'])) ?>">
+                                        <?= e($reminder['status']) ?>
+                                    </span>
                                 </div>
                             </li>
                         <?php endforeach; ?>
                     </ul>
-                <?php endif; ?>
 
-                <p class="stat-hint mt-3 mb-0">
-                    Service history and maintenance reminders arrive in a later phase.
-                </p>
+                    <a class="btn btn-outline-brand btn-sm mt-3"
+                       href="<?= e(url('customers/my-cars.php')) ?>">View Service History</a>
+                <?php endif; ?>
             </div>
         </div>
     </div>
