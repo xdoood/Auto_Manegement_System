@@ -142,6 +142,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
                 continue;
             }
 
+            if (($item['status'] ?? 'active') === 'archived') {
+                $errors['parts'] = 'One of the selected spare parts is archived and cannot be requested.';
+                continue;
+            }
+
             if (isset($seenItems[(int)$item['id']])) {
                 $errors['parts'] = 'The same spare part is listed twice.';
                 continue;
@@ -218,35 +223,158 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
             });
 
             if ($result['ok'] && $saved) {
-                // The report exists, so the job order can move to review.
-                $moved = false;
+                // ---- Parts requisition (PR) ---------------------------------
+                // The report's spare-parts rows are the technician's request.
+                // One PR per report; the same PR is revised when the report is
+                // resubmitted after a return.
+                $requisitionError = '';
+                $requisitionId    = 0;
 
-                $statusResult = update_json('job_orders.json', function (&$orders) use ($id, $user, &$moved) {
-                    foreach ($orders as $index => $row) {
-                        if ((int)($row['id'] ?? 0) !== $id) {
+                $prResult = update_json('purchase_requisitions.json', function (&$requisitions) use (
+                    $reportId, $id, $user, $spareParts, &$requisitionError, &$requisitionId
+                ) {
+                    $now = date('Y-m-d H:i:s');
+
+                    foreach ($requisitions as $index => $requisition) {
+                        if ((int)($requisition['report_id'] ?? 0) !== $reportId) {
                             continue;
                         }
 
-                        if (($row['status'] ?? '') !== 'In Progress'
-                            || (int)($row['technician_id'] ?? 0) !== (int)$user['id']) {
+                        $requisitionId = (int)($requisition['id'] ?? 0);
+
+                        // Issued stock can never be taken back by a revision.
+                        $movements = read_json('stock_movements.json');
+                        if (issued_for_requisition($movements, $requisitionId) > 0) {
+                            $requisitionError = 'Parts have already been issued for this request, so it cannot be revised.';
                             return false;
                         }
 
-                        $orders[$index]['status']       = 'Waiting for Engineer Review';
-                        $orders[$index]['submitted_at'] = date('Y-m-d H:i:s');
-                        $moved = true;
+                        $purchaseOrders = read_json('purchase_orders.json');
+                        if (active_purchase_order_for($purchaseOrders, $requisitionId)) {
+                            $requisitionError = 'A purchase order already exists for this request, so it cannot be revised.';
+                            return false;
+                        }
+
+                        // Keep the previous decision in history.
+                        $history = $requisition['history'] ?? [];
+                        if (!empty($requisition['decided_by'])
+                            || !empty($requisition['decided_at'])
+                            || in_array($requisition['status'] ?? '', ['Rejected', 'Approved', 'Cancelled'], true)) {
+                            $history[] = [
+                                'revision'          => (int)($requisition['revision'] ?? 1),
+                                'status'            => $requisition['status'] ?? '',
+                                'items'             => $requisition['items'] ?? [],
+                                'decided_by'        => $requisition['decided_by'] ?? null,
+                                'decided_at'        => $requisition['decided_at'] ?? null,
+                                'decision_note'     => $requisition['decision_note'] ?? '',
+                                'purchase_order_id' => $requisition['purchase_order_id'] ?? null,
+                            ];
+                        }
+
+                        if (!$spareParts) {
+                            $requisitions[$index]['items']         = [];
+                            $requisitions[$index]['status']        = 'Cancelled';
+                            $requisitions[$index]['decision_note'] = 'No parts requested on this report revision.';
+                            $requisitions[$index]['updated_at']    = $now;
+                            return true;
+                        }
+
+                        $requisitions[$index]['job_order_id']      = $id;
+                        $requisitions[$index]['requested_by']      = (int)$user['id'];
+                        $requisitions[$index]['items']             = $spareParts;
+                        $requisitions[$index]['status']            = 'Pending';
+                        $requisitions[$index]['revision']          = (int)($requisition['revision'] ?? 1) + 1;
+                        $requisitions[$index]['decided_by']        = null;
+                        $requisitions[$index]['decided_at']        = null;
+                        $requisitions[$index]['decision_note']     = '';
+                        $requisitions[$index]['purchase_order_id'] = null;
+                        $requisitions[$index]['history']           = $history;
+                        $requisitions[$index]['updated_at']        = $now;
+
                         return true;
                     }
 
-                    return false;
+                    // No PR yet. A report without parts creates none.
+                    if (!$spareParts) {
+                        return false;
+                    }
+
+                    $newId = next_id($requisitions);
+
+                    $requisitions[] = [
+                        'id'                => $newId,
+                        'job_order_id'      => $id,
+                        'report_id'         => $reportId,
+                        'requested_by'      => (int)$user['id'],
+                        'items'             => $spareParts,
+                        'status'            => 'Pending',
+                        'revision'          => 1,
+                        'created_at'        => $now,
+                        'updated_at'        => $now,
+                        'decided_by'        => null,
+                        'decided_at'        => null,
+                        'decision_note'     => '',
+                        'purchase_order_id' => null,
+                        'history'           => [],
+                    ];
+
+                    $requisitionId = $newId;
+                    return true;
                 });
 
-                if ($statusResult['ok'] && $moved) {
-                    set_flash('Technical report #' . $reportId . ' has been submitted for engineer review.');
-                    redirect('job-orders/view.php?id=' . $id);
-                }
+                if (!$prResult['ok']) {
+                    $errors['general'] = 'The report was saved, but the parts requisition could not be saved. Please try again.';
+                } elseif ($requisitionError !== '') {
+                    $errors['general'] = $requisitionError;
+                } else {
+                    // The report and its PR exist, so the job can move to review.
+                    $moved = false;
 
-                $errors['general'] = 'The report was saved, but the job order could not be moved to review. Please try again.';
+                    $statusResult = update_json('job_orders.json', function (&$orders) use ($id, $user, &$moved) {
+                        foreach ($orders as $index => $row) {
+                            if ((int)($row['id'] ?? 0) !== $id) {
+                                continue;
+                            }
+
+                            if (($row['status'] ?? '') !== 'In Progress'
+                                || (int)($row['technician_id'] ?? 0) !== (int)$user['id']) {
+                                return false;
+                            }
+
+                            $orders[$index]['status']       = 'Waiting for Engineer Review';
+                            $orders[$index]['submitted_at'] = date('Y-m-d H:i:s');
+                            $moved = true;
+                            return true;
+                        }
+
+                        return false;
+                    });
+
+                    if ($statusResult['ok'] && $moved) {
+                        $message = 'Technical report #' . $reportId . ' has been submitted for engineer review.';
+
+                        // A shortage is shown, but it does not block the request.
+                        $freshInventory = index_by_id(read_json('inventory.json'));
+                        $shortages = [];
+
+                        foreach ($spareParts as $part) {
+                            $stock = (int)($freshInventory[(int)$part['item_id']]['quantity'] ?? 0);
+                            if ((int)$part['quantity'] > $stock) {
+                                $shortages[] = $part['name'] . ' needs ' . (int)$part['quantity']
+                                             . ', only ' . $stock . ' in stock';
+                            }
+                        }
+
+                        if ($shortages) {
+                            $message .= ' Stock warning: ' . implode('; ', $shortages) . '.';
+                        }
+
+                        set_flash($message, $shortages ? 'warning' : 'success');
+                        redirect('job-orders/view.php?id=' . $id);
+                    }
+
+                    $errors['general'] = 'The report was saved, but the job order could not be moved to review. Please try again.';
+                }
             } else {
                 $errors['general'] = 'The report could not be saved. Please try again.';
             }
@@ -391,6 +519,7 @@ require '../includes/header.php';
                                                 <select name="part_item[]" class="form-select form-select-sm">
                                                     <option value="">No item</option>
                                                     <?php foreach ($inventory as $item): ?>
+                                                        <?php if (($item['status'] ?? 'active') === 'archived') { continue; } ?>
                                                         <option value="<?= e($item['id']) ?>"
                                                             <?= (string)$row['item_id'] === (string)$item['id'] ? 'selected' : '' ?>>
                                                             <?= e($item['name']) ?>

@@ -22,6 +22,7 @@ usort($myOrders, function ($a, $b) {
 $open       = 0;
 $inProgress = 0;
 $waiting    = 0;
+$approved   = 0;
 $completed  = 0;
 foreach ($myOrders as $jo) {
     $status = $jo['status'] ?? '';
@@ -32,6 +33,8 @@ foreach ($myOrders as $jo) {
         $inProgress++;
     } elseif ($status === 'Waiting for Engineer Review') {
         $waiting++;
+    } elseif ($status === 'Approved') {
+        $approved++;
     } elseif ($status === 'Completed') {
         $completed++;
     }
@@ -80,9 +83,9 @@ require '../includes/header.php';
     <div class="col-6 col-lg-3">
         <div class="card card-hover h-100">
             <div class="card-body stat">
-                <span class="stat-label">Completed</span>
-                <span class="stat-value"><?= e($completed) ?></span>
-                <span class="stat-hint">finished jobs</span>
+                <span class="stat-label">Approved / To Complete</span>
+                <span class="stat-value"><?= e($approved) ?></span>
+                <span class="stat-hint"><?= e($completed) ?> completed</span>
             </div>
         </div>
     </div>

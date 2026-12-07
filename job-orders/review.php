@@ -58,7 +58,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!$errors) {
         $approve    = ($action === 'approve');
-        $newStatus  = $approve ? 'Completed' : 'In Progress';
+        $newStatus  = $approve ? 'Approved' : 'In Progress';
         $reviewWord = $approve ? 'Approved' : 'Returned for correction';
 
         $changed = false;
@@ -77,8 +77,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $orders[$index]['reviewed_by'] = (int)$user['id'];
                 $orders[$index]['reviewed_at'] = date('Y-m-d H:i:s');
 
-                if ($newStatus === 'Completed') {
-                    $orders[$index]['completed_at'] = date('Y-m-d H:i:s');
+                if ($newStatus === 'Approved') {
+                    // Approval only authorises the repair and the parts request.
+                    // The job is completed later, as its own action.
+                    $orders[$index]['approved_at'] = date('Y-m-d H:i:s');
                 }
 
                 $changed = true;
@@ -110,7 +112,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             });
 
             set_flash($approve
-                ? 'Job order #' . $id . ' is completed and the report is approved.'
+                ? 'Job order #' . $id . ' is approved. The parts requisition can now be reviewed.'
                 : 'Job order #' . $id . ' was returned to the technician for correction.',
                 $approve ? 'success' : 'warning');
 
@@ -206,7 +208,7 @@ require '../includes/header.php';
 
             <div class="d-flex flex-wrap gap-2 mt-3">
                 <button class="btn btn-brand" name="action" value="approve">
-                    Approve &amp; Complete
+                    Approve Report
                 </button>
                 <button class="btn btn-outline-danger" name="action" value="return">
                     Return for Correction
@@ -214,8 +216,9 @@ require '../includes/header.php';
             </div>
 
             <p class="stat-hint mt-3 mb-0">
-                Approving closes the job order. Returning it puts the job back
-                "In Progress" so the technician can correct the report.
+                Approving moves the job to "Approved" and unlocks the parts requisition.
+                It does not complete the job; completion is a separate action after the repair.
+                Returning puts the job back "In Progress" so the technician can correct the report.
             </p>
         </form>
     </div>

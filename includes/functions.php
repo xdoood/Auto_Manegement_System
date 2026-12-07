@@ -330,6 +330,10 @@ function sum_field($records, $field)
 // Stock status of an inventory item: out, low or ok.
 function stock_status($item)
 {
+    if (($item['status'] ?? 'active') === 'archived') {
+        return 'archived';
+    }
+
     $quantity = (int)($item['quantity'] ?? 0);
     $minimum  = (int)($item['min_stock'] ?? 0);
 
@@ -345,20 +349,40 @@ function stock_status($item)
 // Human label for a stock status.
 function stock_label($status)
 {
-    $labels = ['ok' => 'Available', 'low' => 'Low Stock', 'out' => 'Out of Stock'];
+    $labels = [
+        'ok'       => 'Available',
+        'low'      => 'Low Stock',
+        'out'      => 'Out of Stock',
+        'archived' => 'Archived',
+    ];
     return $labels[$status] ?? 'Unknown';
 }
 
-// How many inventory items are at or below their minimum stock level.
+// How many active inventory items are at or below their minimum stock level.
 function count_low_stock($items)
 {
     $total = 0;
     foreach ($items as $item) {
+        if (($item['status'] ?? 'active') === 'archived') {
+            continue;
+        }
         if (stock_status($item) !== 'ok') {
             $total++;
         }
     }
     return $total;
+}
+
+// Only the items that are not archived.
+function active_items($items)
+{
+    $active = [];
+    foreach ($items as $item) {
+        if (($item['status'] ?? 'active') !== 'archived') {
+            $active[] = $item;
+        }
+    }
+    return $active;
 }
 
 // Group records by one field, e.g. count job orders per status.
@@ -419,7 +443,25 @@ function shorten($text, $limit = 60)
 // The statuses a job order moves through, in order.
 function job_statuses()
 {
-    return ['Open', 'Assigned', 'In Progress', 'Waiting for Engineer Review', 'Completed'];
+    return ['Open', 'Assigned', 'In Progress', 'Waiting for Engineer Review', 'Approved', 'Completed'];
+}
+
+// Statuses a purchase requisition (PR) can have.
+function requisition_statuses()
+{
+    return ['Pending', 'Approved', 'Rejected', 'Converted', 'Cancelled'];
+}
+
+// Statuses a purchase order (PO) can have.
+function po_statuses()
+{
+    return ['Pending', 'Partially Issued', 'Issued', 'Cancelled'];
+}
+
+// The only approval request type in this phase.
+function approval_types()
+{
+    return ['stock_adjustment' => 'Stock quantity adjustment'];
 }
 
 // Check the plain fields of the job order form.
@@ -515,13 +557,14 @@ function pill_class($status)
     if (in_array($status, ['completed', 'issued', 'approved', 'active', 'ok', 'available'], true)) {
         return 'pill-ok';
     }
-    if (in_array($status, ['pending', 'waiting for engineer review', 'low', 'low stock', 'assigned'], true)) {
+    if (in_array($status, ['pending', 'waiting for engineer review', 'low', 'low stock', 'assigned',
+                           'partially issued', 'executing', 'returned for revision'], true)) {
         return 'pill-warn';
     }
-    if (in_array($status, ['rejected', 'cancelled', 'inactive', 'out', 'out of stock'], true)) {
+    if (in_array($status, ['rejected', 'cancelled', 'inactive', 'archived', 'out', 'out of stock'], true)) {
         return 'pill-bad';
     }
-    if (in_array($status, ['in progress', 'open'], true)) {
+    if (in_array($status, ['in progress', 'open', 'converted'], true)) {
         return 'pill-info';
     }
 
@@ -573,6 +616,472 @@ function validate_item($input)
     $item['min_stock']  = (int)$item['min_stock'];
 
     return [$item, $errors];
+}
+
+// ---- Phase 7: stock lock, ledger and reconciliation --------------------
+// Every operation that changes inventory.quantity uses the same lock file.
+// The lock is always taken BEFORE any update_json() file lock, so there is
+// only one lock order in the whole application.
+
+function with_stock_lock(callable $work)
+{
+    $handle = @fopen(DATA_PATH . '/.stock.lock', 'c+');
+
+    if ($handle === false) {
+        return ['ok' => false, 'errors' => ['The stock lock file could not be opened.'], 'applied' => 0];
+    }
+
+    if (!flock($handle, LOCK_EX)) {
+        fclose($handle);
+        return ['ok' => false, 'errors' => ['The stock lock could not be acquired.'], 'applied' => 0];
+    }
+
+    $result = $work();
+
+    flock($handle, LOCK_UN);
+    fclose($handle);
+
+    if (!is_array($result)) {
+        return ['ok' => false, 'errors' => ['The stock operation returned no result.'], 'applied' => 0];
+    }
+
+    return $result;
+}
+
+// Apply every movement that was written but not yet applied.
+// Fails closed: if any movement is invalid, nothing is written at all.
+// MUST be called while the stock lock is held.
+function reconcile_locked()
+{
+    $movements = read_json('stock_movements.json');
+    $inventory = read_json('inventory.json');
+
+    $itemsById = index_by_id($inventory);
+
+    $quantity = [];
+    $lastId   = [];
+    foreach ($inventory as $item) {
+        $id = (int)($item['id'] ?? 0);
+        $quantity[$id] = (int)($item['quantity'] ?? 0);
+        $lastId[$id]   = (int)($item['last_movement_id'] ?? 0);
+    }
+
+    // Pending movements, oldest id first.
+    $pending = [];
+    foreach ($movements as $index => $movement) {
+        if (empty($movement['applied'])) {
+            $pending[] = $index;
+        }
+    }
+    usort($pending, function ($a, $b) use ($movements) {
+        return (int)$movements[$a]['id'] <=> (int)$movements[$b]['id'];
+    });
+
+    // ---- Validation pass (no writes) ----------------------------------
+    $errors = [];
+    $simQuantity = $quantity;
+    $simLast     = $lastId;
+
+    foreach ($pending as $index) {
+        $movement   = $movements[$index];
+        $movementId = (int)($movement['id'] ?? 0);
+        $itemId     = (int)($movement['item_id'] ?? 0);
+
+        if (!isset($itemsById[$itemId])) {
+            $errors[] = 'Movement #' . $movementId . ' points at item #' . $itemId . ', which does not exist.';
+            continue;
+        }
+
+        if (($itemsById[$itemId]['status'] ?? 'active') === 'archived') {
+            $errors[] = 'Movement #' . $movementId . ' points at archived item #' . $itemId . '.';
+            continue;
+        }
+
+        // Already included in the stored quantity: only the flag is missing.
+        if ($movementId <= $simLast[$itemId]) {
+            continue;
+        }
+
+        $simQuantity[$itemId] += (int)($movement['quantity'] ?? 0);
+
+        if ($simQuantity[$itemId] < 0) {
+            $errors[] = 'Movement #' . $movementId . ' would take item #' . $itemId
+                      . ' below zero (' . $simQuantity[$itemId] . ').';
+            continue;
+        }
+
+        $simLast[$itemId] = $movementId;
+    }
+
+    if ($errors) {
+        return ['ok' => false, 'errors' => $errors, 'applied' => 0];
+    }
+
+    // ---- Apply pass ---------------------------------------------------
+    $applied          = 0;
+    $inventoryChanged = false;
+    $ledgerChanged    = false;
+
+    foreach ($pending as $index) {
+        $movement   = $movements[$index];
+        $movementId = (int)($movement['id'] ?? 0);
+        $itemId     = (int)($movement['item_id'] ?? 0);
+
+        // The stored quantity already contains this movement.
+        if ($movementId <= $lastId[$itemId]) {
+            $movements[$index]['applied'] = true;
+            $ledgerChanged = true;
+            continue;
+        }
+
+        $before = $quantity[$itemId];
+        $after  = $before + (int)($movement['quantity'] ?? 0);
+
+        $quantity[$itemId] = $after;
+        $lastId[$itemId]   = $movementId;
+
+        $movements[$index]['quantity_before'] = $before;
+        $movements[$index]['quantity_after']  = $after;
+        $movements[$index]['applied']         = true;
+
+        $inventoryChanged = true;
+        $ledgerChanged    = true;
+        $applied++;
+    }
+
+    if ($inventoryChanged) {
+        foreach ($inventory as $index => $item) {
+            $id = (int)($item['id'] ?? 0);
+            $inventory[$index]['quantity']         = $quantity[$id];
+            $inventory[$index]['last_movement_id'] = $lastId[$id];
+        }
+
+        if (!write_json('inventory.json', $inventory)) {
+            // Flags stay unapplied; the next reconcile tries again.
+            return ['ok' => false, 'errors' => ['The inventory file could not be written.'], 'applied' => 0];
+        }
+    }
+
+    if ($ledgerChanged && !write_json('stock_movements.json', $movements)) {
+        return ['ok' => false, 'errors' => ['The stock ledger could not be written.'], 'applied' => 0];
+    }
+
+    return ['ok' => true, 'errors' => [], 'applied' => $applied];
+}
+
+// Write new movements, then change the inventory and mark them applied.
+// MUST be called while the stock lock is held.
+function apply_stock_changes_locked($changes)
+{
+    $reconcile = reconcile_locked();
+    if (!$reconcile['ok']) {
+        return $reconcile;
+    }
+
+    $inventory = read_json('inventory.json');
+    $ledger    = read_json('stock_movements.json');
+
+    $itemsById = index_by_id($inventory);
+
+    $knownKeys = [];
+    foreach ($ledger as $movement) {
+        $knownKeys[(string)($movement['key'] ?? '')] = true;
+    }
+
+    $quantity = [];
+    $lastId   = [];
+    foreach ($inventory as $item) {
+        $id = (int)($item['id'] ?? 0);
+        $quantity[$id] = (int)($item['quantity'] ?? 0);
+        $lastId[$id]   = (int)($item['last_movement_id'] ?? 0);
+    }
+
+    $errors   = [];
+    $newRows  = [];
+    $usedKeys = [];
+    $nextId   = next_id($ledger);
+
+    foreach ($changes as $change) {
+        $itemId = (int)($change['item_id'] ?? 0);
+        $type   = (string)($change['type'] ?? '');
+        $delta  = (int)($change['quantity'] ?? 0);
+        $key    = (string)($change['key'] ?? '');
+
+        if (!in_array($type, ['opening', 'issue', 'adjustment', 'write_off'], true)) {
+            $errors[] = 'Unknown stock movement type.';
+            continue;
+        }
+
+        if (!isset($itemsById[$itemId])) {
+            $errors[] = 'Stock item #' . $itemId . ' no longer exists.';
+            continue;
+        }
+
+        if (($itemsById[$itemId]['status'] ?? 'active') === 'archived') {
+            $errors[] = 'Stock item "' . $itemsById[$itemId]['name'] . '" is archived.';
+            continue;
+        }
+
+        $movementId = $nextId;
+
+        if ($key === '') {
+            $key = $type . ':' . $itemId . ':' . $movementId;
+        }
+
+        if (isset($knownKeys[$key]) || isset($usedKeys[$key])) {
+            $errors[] = 'Duplicate stock movement key "' . $key . '".';
+            continue;
+        }
+
+        $before = $quantity[$itemId];
+        $after  = $before + $delta;
+
+        if ($after < 0) {
+            $errors[] = 'Item "' . $itemsById[$itemId]['name'] . '" would go below zero.';
+            continue;
+        }
+
+        $row = [
+            'id'              => $movementId,
+            'key'             => $key,
+            'type'            => $type,
+            'item_id'         => $itemId,
+            'item_name'       => $itemsById[$itemId]['name'],
+            'quantity'        => $delta,
+            'quantity_before' => $before,
+            'quantity_after'  => $after,
+            'reference_type'  => (string)($change['reference_type'] ?? ''),
+            'reference_id'    => (int)($change['reference_id'] ?? 0),
+            'user_id'         => isset($change['user_id']) ? (int)$change['user_id'] : null,
+            'date'            => date('Y-m-d'),
+            'created_at'      => date('Y-m-d H:i:s'),
+            'applied'         => false,
+            'note'            => (string)($change['note'] ?? ''),
+        ];
+
+        // Optional links kept on the movement for history pages.
+        foreach (['requisition_id', 'purchase_order_id', 'job_order_id', 'report_id', 'issue_id', 'approval_id'] as $field) {
+            if (array_key_exists($field, $change)) {
+                $row[$field] = (int)$change[$field];
+            }
+        }
+
+        $quantity[$itemId] = $after;
+        $lastId[$itemId]   = $movementId;
+        $usedKeys[$key]    = true;
+        $newRows[]         = $row;
+        $nextId++;
+    }
+
+    if ($errors) {
+        return ['ok' => false, 'errors' => $errors, 'movement_ids' => []];
+    }
+
+    if (!$newRows) {
+        return ['ok' => true, 'errors' => [], 'movement_ids' => []];
+    }
+
+    // 1. Ledger rows first, marked as not applied.
+    $ledgerWithNew = array_merge($ledger, $newRows);
+
+    if (!write_json('stock_movements.json', $ledgerWithNew)) {
+        return ['ok' => false, 'errors' => ['The stock ledger could not be written.'], 'movement_ids' => []];
+    }
+
+    // 2. New quantities and high-water marks in one inventory write.
+    foreach ($inventory as $index => $item) {
+        $id = (int)($item['id'] ?? 0);
+        $inventory[$index]['quantity']         = $quantity[$id];
+        $inventory[$index]['last_movement_id'] = $lastId[$id];
+    }
+
+    if (!write_json('inventory.json', $inventory)) {
+        return ['ok' => false, 'errors' => ['The inventory file could not be written; the movements stay pending.'], 'movement_ids' => []];
+    }
+
+    // 3. Mark the new rows as applied (only after the quantity is stored).
+    $newIds = [];
+    foreach ($newRows as $row) {
+        $newIds[(int)$row['id']] = true;
+    }
+
+    $movementIds = [];
+    foreach ($ledgerWithNew as $index => $movement) {
+        $id = (int)($movement['id'] ?? 0);
+        if (isset($newIds[$id])) {
+            $ledgerWithNew[$index]['applied'] = true;
+            $movementIds[] = $id;
+        }
+    }
+
+    write_json('stock_movements.json', $ledgerWithNew);
+
+    return ['ok' => true, 'errors' => [], 'movement_ids' => $movementIds];
+}
+
+// Convenience wrapper that takes the lock for a single stock change.
+function apply_stock_changes($changes)
+{
+    return with_stock_lock(function () use ($changes) {
+        return apply_stock_changes_locked($changes);
+    });
+}
+
+// How many units of one item were actually issued for a PR.
+function issued_for_requisition($movements, $requisitionId, $itemId = null)
+{
+    $total = 0;
+
+    foreach ($movements as $movement) {
+        if (($movement['type'] ?? '') !== 'issue' || empty($movement['applied'])) {
+            continue;
+        }
+        if ((int)($movement['requisition_id'] ?? 0) !== (int)$requisitionId) {
+            continue;
+        }
+        if ($itemId !== null && (int)($movement['item_id'] ?? 0) !== (int)$itemId) {
+            continue;
+        }
+
+        $total += -1 * (int)($movement['quantity'] ?? 0);
+    }
+
+    return $total;
+}
+
+// How many units of one item were actually issued through a PO.
+function issued_for_purchase_order($movements, $purchaseOrderId, $itemId = null)
+{
+    $total = 0;
+
+    foreach ($movements as $movement) {
+        if (($movement['type'] ?? '') !== 'issue' || empty($movement['applied'])) {
+            continue;
+        }
+        if ((int)($movement['purchase_order_id'] ?? 0) !== (int)$purchaseOrderId) {
+            continue;
+        }
+        if ($itemId !== null && (int)($movement['item_id'] ?? 0) !== (int)$itemId) {
+            continue;
+        }
+
+        $total += -1 * (int)($movement['quantity'] ?? 0);
+    }
+
+    return $total;
+}
+
+// Next issue number for one PO (1, 2, 3 ...).
+function next_issue_number($movements, $purchaseOrderId)
+{
+    $max = 0;
+
+    foreach ($movements as $movement) {
+        if (($movement['type'] ?? '') !== 'issue') {
+            continue;
+        }
+        if ((int)($movement['purchase_order_id'] ?? 0) !== (int)$purchaseOrderId) {
+            continue;
+        }
+
+        $issueId = (int)($movement['issue_id'] ?? 0);
+        if ($issueId > $max) {
+            $max = $issueId;
+        }
+    }
+
+    return $max + 1;
+}
+
+// One line of a PR by item id, or null.
+function requisition_item($requisition, $itemId)
+{
+    foreach (($requisition['items'] ?? []) as $line) {
+        if ((int)($line['item_id'] ?? 0) === (int)$itemId) {
+            return $line;
+        }
+    }
+    return null;
+}
+
+// Find the PR that belongs to a report.
+function find_requisition_by_report($requisitions, $reportId)
+{
+    foreach ($requisitions as $requisition) {
+        if ((int)($requisition['report_id'] ?? 0) === (int)$reportId) {
+            return $requisition;
+        }
+    }
+    return null;
+}
+
+// The PO that is still being worked on for a PR, or null.
+function active_purchase_order_for($purchaseOrders, $requisitionId)
+{
+    foreach ($purchaseOrders as $order) {
+        if ((int)($order['requisition_id'] ?? 0) !== (int)$requisitionId) {
+            continue;
+        }
+        if (in_array($order['status'] ?? '', ['Pending', 'Partially Issued'], true)) {
+            return $order;
+        }
+    }
+    return null;
+}
+
+// All POs created from one PR, newest first.
+function purchase_orders_for_requisition($purchaseOrders, $requisitionId)
+{
+    $matches = [];
+
+    foreach ($purchaseOrders as $order) {
+        if ((int)($order['requisition_id'] ?? 0) === (int)$requisitionId) {
+            $matches[] = $order;
+        }
+    }
+
+    usort($matches, function ($a, $b) {
+        return (int)$b['id'] <=> (int)$a['id'];
+    });
+
+    return $matches;
+}
+
+// Total ledgered quantity per item (only movements that are applied).
+function ledger_totals($movements)
+{
+    $totals = [];
+
+    foreach ($movements as $movement) {
+        if (empty($movement['applied'])) {
+            continue;
+        }
+        $itemId = (int)($movement['item_id'] ?? 0);
+        $totals[$itemId] = ($totals[$itemId] ?? 0) + (int)($movement['quantity'] ?? 0);
+    }
+
+    return $totals;
+}
+
+// How many movements are still waiting to be applied.
+function pending_movement_count($movements)
+{
+    $total = 0;
+
+    foreach ($movements as $movement) {
+        if (empty($movement['applied'])) {
+            $total++;
+        }
+    }
+
+    return $total;
+}
+
+// Human readable approval type.
+function approval_type_label($type)
+{
+    $types = approval_types();
+    return $types[$type] ?? ucfirst((string)$type);
 }
 
 // ---- Flash messages ---------------------------------------------------

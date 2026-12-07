@@ -7,12 +7,14 @@ require_role('engineer');
 
 $user = current_user();
 
-$jobOrders = read_json('job_orders.json');
-$purchase  = read_json('purchase_orders.json');
-$reports   = read_json('reports.json');
+$jobOrders    = read_json('job_orders.json');
+$purchase     = read_json('purchase_orders.json');
+$reports      = read_json('reports.json');
+$requisitions = read_json('purchase_requisitions.json');
 
 $statusCounts = count_by($jobOrders, 'status');
 $poStatuses   = count_by($purchase, 'status');
+$prStatuses   = count_by($requisitions, 'status');
 
 // Newest job orders first.
 usort($jobOrders, function ($a, $b) {
@@ -28,7 +30,10 @@ require '../includes/header.php';
         <h3 class="mb-1">Engineer Dashboard</h3>
         <p class="text-soft mb-0">Job orders and approvals for <?= e($user['name']) ?>.</p>
     </div>
-    <span class="pill pill-neutral"><?= e(count($jobOrders)) ?> job orders</span>
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+        <span class="pill pill-neutral"><?= e(count($jobOrders)) ?> job orders</span>
+        <a class="btn btn-outline-brand btn-sm" href="<?= e(url('purchase-orders/index.php')) ?>">Purchase Orders</a>
+    </div>
 </div>
 
 <div class="row g-3 mb-3">
@@ -62,9 +67,12 @@ require '../includes/header.php';
     <div class="col-6 col-lg-3">
         <div class="card card-hover h-100">
             <div class="card-body stat">
-                <span class="stat-label">Reports Filed</span>
-                <span class="stat-value"><?= e(count($reports)) ?></span>
-                <span class="stat-hint"><?= e($poStatuses['Pending'] ?? 0) ?> POs pending</span>
+                <span class="stat-label">Requisitions</span>
+                <span class="stat-value"><?= e($prStatuses['Pending'] ?? 0) ?></span>
+                <span class="stat-hint">
+                    <?= e($statusCounts['Approved'] ?? 0) ?> approved jobs ·
+                    <?= e($poStatuses['Pending'] ?? 0) ?> POs pending
+                </span>
             </div>
         </div>
     </div>

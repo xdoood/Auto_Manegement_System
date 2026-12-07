@@ -1,8 +1,10 @@
 <?php
 // inventory/index.php — Inventory list with search and status filter.
+// Archived items are hidden by default but keep their id and history.
 require '../includes/config.php';
 require_area('inventory');
 
+$user  = current_user();
 $items = read_json('inventory.json');
 
 $search = $_GET['q'] ?? '';
@@ -11,27 +13,41 @@ $search = is_string($search) ? trim($search) : '';
 $statusFilter = $_GET['status'] ?? '';
 $statusFilter = is_string($statusFilter) ? $statusFilter : '';
 
+$activeItems   = active_items($items);
+$archivedCount = count($items) - count($activeItems);
+
 // ---- Filter ------------------------------------------------------------
 $filtered = [];
 foreach ($items as $item) {
-    if ($search !== '' && stripos($item['name'] . ' ' . ($item['description'] ?? ''), $search) === false) {
-        continue;
+    $isArchived = ($item['status'] ?? 'active') === 'archived';
+
+    if ($statusFilter === 'archived') {
+        if (!$isArchived) {
+            continue;
+        }
+    } else {
+        if ($isArchived) {
+            continue;
+        }
+        if ($statusFilter !== '' && stock_status($item) !== $statusFilter) {
+            continue;
+        }
     }
 
-    if ($statusFilter !== '' && stock_status($item) !== $statusFilter) {
+    if ($search !== '' && stripos($item['name'] . ' ' . ($item['description'] ?? ''), $search) === false) {
         continue;
     }
 
     $filtered[] = $item;
 }
 
-// ---- Summary -----------------------------------------------------------
-$available = 0;
-$low       = 0;
-$out       = 0;
+// ---- Summary (active items only) --------------------------------------
+$available  = 0;
+$low        = 0;
+$out        = 0;
 $stockValue = 0.0;
 
-foreach ($items as $item) {
+foreach ($activeItems as $item) {
     $status = stock_status($item);
 
     if ($status === 'ok') {
@@ -55,18 +71,25 @@ require '../includes/header.php';
         <p class="text-soft mb-0">Spare parts and workshop stock.</p>
     </div>
 
-    <?php if (can('inventory_edit')): ?>
-        <a class="btn btn-brand btn-sm" href="<?= e(url('inventory/create.php')) ?>">Add Item</a>
-    <?php endif; ?>
+    <div class="d-flex flex-wrap gap-2">
+        <?php if (can('stock_ledger')): ?>
+            <a class="btn btn-outline-brand btn-sm" href="<?= e(url('purchase-orders/movements.php')) ?>">
+                Stock Ledger
+            </a>
+        <?php endif; ?>
+        <?php if (can('inventory_edit')): ?>
+            <a class="btn btn-brand btn-sm" href="<?= e(url('inventory/create.php')) ?>">Add Item</a>
+        <?php endif; ?>
+    </div>
 </div>
 
 <div class="row g-3 mb-3">
     <div class="col-6 col-lg-3">
         <div class="card card-hover h-100">
             <div class="card-body stat">
-                <span class="stat-label">Items</span>
-                <span class="stat-value"><?= e(count($items)) ?></span>
-                <span class="stat-hint">total in catalogue</span>
+                <span class="stat-label">Active Items</span>
+                <span class="stat-value"><?= e(count($activeItems)) ?></span>
+                <span class="stat-hint"><?= e($archivedCount) ?> archived</span>
             </div>
         </div>
     </div>
@@ -110,10 +133,11 @@ require '../includes/header.php';
             <div class="col-md-3">
                 <label class="form-label">Status</label>
                 <select name="status" class="form-select form-select-sm">
-                    <option value="">All statuses</option>
-                    <option value="ok"  <?= $statusFilter === 'ok'  ? 'selected' : '' ?>>Available</option>
-                    <option value="low" <?= $statusFilter === 'low' ? 'selected' : '' ?>>Low Stock</option>
-                    <option value="out" <?= $statusFilter === 'out' ? 'selected' : '' ?>>Out of Stock</option>
+                    <option value="">Active items</option>
+                    <option value="ok"        <?= $statusFilter === 'ok'        ? 'selected' : '' ?>>Available</option>
+                    <option value="low"       <?= $statusFilter === 'low'       ? 'selected' : '' ?>>Low Stock</option>
+                    <option value="out"       <?= $statusFilter === 'out'       ? 'selected' : '' ?>>Out of Stock</option>
+                    <option value="archived"  <?= $statusFilter === 'archived'  ? 'selected' : '' ?>>Archived</option>
                 </select>
             </div>
             <div class="col-md-3 d-flex gap-2">
@@ -147,7 +171,10 @@ require '../includes/header.php';
                     <?php endif; ?>
 
                     <?php foreach ($filtered as $item): ?>
-                        <?php $status = stock_status($item); ?>
+                        <?php
+                        $status     = stock_status($item);
+                        $isArchived = ($item['status'] ?? 'active') === 'archived';
+                        ?>
                         <tr>
                             <td class="text-soft"><?= e($item['id']) ?></td>
                             <td>
@@ -166,15 +193,28 @@ require '../includes/header.php';
                             </td>
                             <?php if (can('inventory_edit')): ?>
                                 <td class="text-end text-nowrap">
-                                    <a class="btn btn-outline-brand btn-sm"
-                                       href="<?= e(url('inventory/edit.php?id=' . (int)$item['id'])) ?>">Edit</a>
+                                    <?php if ($isArchived): ?>
+                                        <?php if ($user['role'] === 'owner'): ?>
+                                            <form method="post" action="<?= e(url('inventory/restore.php')) ?>"
+                                                  class="d-inline" data-confirm="Restore this item to the active catalogue?">
+                                                <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                                                <input type="hidden" name="id" value="<?= e($item['id']) ?>">
+                                                <button class="btn btn-outline-brand btn-sm">Restore</button>
+                                            </form>
+                                        <?php else: ?>
+                                            <span class="text-soft small">read-only</span>
+                                        <?php endif; ?>
+                                    <?php else: ?>
+                                        <a class="btn btn-outline-brand btn-sm"
+                                           href="<?= e(url('inventory/edit.php?id=' . (int)$item['id'])) ?>">Edit</a>
 
-                                    <form method="post" action="<?= e(url('inventory/delete.php')) ?>"
-                                          class="d-inline" data-confirm="Delete this item permanently?">
-                                        <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-                                        <input type="hidden" name="id" value="<?= e($item['id']) ?>">
-                                        <button class="btn btn-outline-danger btn-sm">Delete</button>
-                                    </form>
+                                        <form method="post" action="<?= e(url('inventory/archive.php')) ?>"
+                                              class="d-inline" data-confirm="Archive this item? Remaining stock is written off and the item is hidden from the active catalogue.">
+                                            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                                            <input type="hidden" name="id" value="<?= e($item['id']) ?>">
+                                            <button class="btn btn-outline-danger btn-sm">Archive</button>
+                                        </form>
+                                    <?php endif; ?>
                                 </td>
                             <?php endif; ?>
                         </tr>
@@ -185,6 +225,7 @@ require '../includes/header.php';
 
         <p class="stat-hint mt-3 mb-0">
             Showing <?= e(count($filtered)) ?> of <?= e(count($items)) ?> items.
+            Archived items keep their id and movement history and cannot be issued.
         </p>
     </div>
 </div>

@@ -56,6 +56,18 @@ $navUser = current_user();
                         </li>
                     <?php endif; ?>
 
+                    <?php if (can('purchase_orders')): ?>
+                        <li class="nav-item">
+                            <a class="nav-link" href="<?= e(url('purchase-orders/index.php')) ?>">Purchase Orders</a>
+                        </li>
+                    <?php endif; ?>
+
+                    <?php if (can('approvals_view')): ?>
+                        <li class="nav-item">
+                            <a class="nav-link" href="<?= e(url('approvals/index.php')) ?>">Approvals</a>
+                        </li>
+                    <?php endif; ?>
+
                     <?php if (can('my_cars')): ?>
                         <li class="nav-item">
                             <a class="nav-link" href="<?= e(url('customers/my-cars.php')) ?>">My Cars</a>

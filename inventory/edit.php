@@ -3,6 +3,9 @@
 require '../includes/config.php';
 require_area('inventory_edit');
 
+$user      = current_user();
+$isManager = ($user['role'] === 'manager');
+
 $items = read_json('inventory.json');
 
 // The id comes from the URL, so it is validated before anything is loaded.
@@ -14,6 +17,11 @@ $item = find_by_id($items, $id);
 if (!$item) {
     http_response_code(404);
     exit('Item not found.');
+}
+
+if (($item['status'] ?? 'active') === 'archived') {
+    set_flash('Archived items are read-only. Restore the item before editing it.', 'warning');
+    redirect('inventory/index.php');
 }
 
 $errors = [];
@@ -45,33 +53,101 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     ];
 
     if (!$errors) {
-        $found = false;
+        $original = post_string('original_quantity');
 
-        $result = update_json('inventory.json', function (&$rows) use ($id, $clean, &$found) {
-            foreach ($rows as $index => $row) {
-                if ((int)$row['id'] === $id) {
+        $result = with_stock_lock(function () use ($id, $clean, $user, $isManager, $original) {
+            $fresh = find_by_id(read_json('inventory.json'), $id);
+
+            if (!$fresh) {
+                return ['ok' => false, 'error' => 'This item no longer exists.'];
+            }
+
+            if (($fresh['status'] ?? 'active') === 'archived') {
+                return ['ok' => false, 'error' => 'Archived items cannot be edited.'];
+            }
+
+            $currentQuantity = (int)$fresh['quantity'];
+
+            // Managers keep the stock count unchanged; they request a change.
+            if ($isManager && (int)$clean['quantity'] !== $currentQuantity) {
+                return [
+                    'ok'    => false,
+                    'error' => 'Managers cannot change stock directly. Submit an approval request instead.',
+                ];
+            }
+
+            // Owners may change stock, but only from the quantity they saw.
+            if (!$isManager) {
+                if (!ctype_digit($original) || (int)$original !== $currentQuantity) {
+                    return [
+                        'ok'    => false,
+                        'error' => 'Stock changed while the form was open. Reload the item and try again.',
+                    ];
+                }
+
+                $delta = (int)$clean['quantity'] - $currentQuantity;
+
+                if ($delta !== 0) {
+                    $stock = apply_stock_changes_locked([[
+                        'type'           => 'adjustment',
+                        'item_id'        => $id,
+                        'quantity'       => $delta,
+                        'reference_type' => 'inventory_item',
+                        'reference_id'   => $id,
+                        'user_id'        => (int)$user['id'],
+                        'note'           => 'Manual stock correction',
+                    ]]);
+
+                    if (!$stock['ok']) {
+                        return ['ok' => false, 'error' => implode(' ', $stock['errors'])];
+                    }
+                }
+            }
+
+            $found = false;
+
+            $update = update_json('inventory.json', function (&$rows) use ($id, $clean, $isManager, &$found) {
+                foreach ($rows as $index => $row) {
+                    if ((int)$row['id'] !== $id) {
+                        continue;
+                    }
+
+                    if (($row['status'] ?? 'active') === 'archived') {
+                        return false;
+                    }
+
                     $rows[$index]['name']        = $clean['name'];
                     $rows[$index]['description'] = $clean['description'];
-                    $rows[$index]['quantity']    = $clean['quantity'];
                     $rows[$index]['unit_price']  = $clean['unit_price'];
                     $rows[$index]['min_stock']   = $clean['min_stock'];
+
+                    if (!$isManager) {
+                        $rows[$index]['quantity'] = $clean['quantity'];
+                    }
+
                     $found = true;
                     return true;
                 }
+                return false;
+            });
+
+            if (!$update['ok']) {
+                return ['ok' => false, 'error' => 'The item could not be saved. Please try again.'];
             }
-            return false;
+
+            if (!$found) {
+                return ['ok' => false, 'error' => 'This item no longer exists.'];
+            }
+
+            return ['ok' => true, 'error' => ''];
         });
 
-        if ($result['ok'] && $found) {
+        if ($result['ok']) {
             set_flash('Item "' . $clean['name'] . '" has been updated.');
             redirect('inventory/index.php');
         }
 
-        if (!$result['ok']) {
-            $errors['general'] = 'The item could not be saved. Please try again.';
-        } elseif (!$found) {
-            $errors['general'] = 'This item no longer exists.';
-        }
+        $errors['general'] = $result['error'] ?? 'The item could not be saved. Please try again.';
     }
 }
 
@@ -95,6 +171,7 @@ require '../includes/header.php';
 
         <form method="post" novalidate>
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+            <input type="hidden" name="original_quantity" value="<?= e($item['quantity']) ?>">
 
             <div class="row g-3">
                 <div class="col-md-6">
@@ -117,9 +194,16 @@ require '../includes/header.php';
                 <div class="col-md-4">
                     <label class="form-label">Quantity</label>
                     <input type="number" name="quantity" class="form-control" min="0"
-                           value="<?= e($form['quantity']) ?>">
+                           value="<?= e($form['quantity']) ?>"
+                           <?= $isManager ? 'readonly' : '' ?>>
                     <?php if (isset($errors['quantity'])): ?>
                         <div class="text-danger small mt-1"><?= e($errors['quantity']) ?></div>
+                    <?php endif; ?>
+                    <?php if ($isManager): ?>
+                        <div class="stat-hint mt-1">
+                            Stock changes need owner approval.
+                            <a href="<?= e(url('approvals/create.php')) ?>">Request a change</a>.
+                        </div>
                     <?php endif; ?>
                 </div>
 

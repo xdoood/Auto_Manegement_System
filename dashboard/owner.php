@@ -7,7 +7,15 @@ $user = current_user();
 
 $financials = read_json('financials.json');
 $jobOrders  = read_json('job_orders.json');
-$inventory  = read_json('inventory.json');
+$inventory  = active_items(read_json('inventory.json'));
+$approvals  = read_json('approvals.json');
+
+$pendingApprovals = 0;
+foreach ($approvals as $approval) {
+    if (($approval['status'] ?? '') === 'Pending') {
+        $pendingApprovals++;
+    }
+}
 
 $today = date('Y-m-d');
 
@@ -209,8 +217,10 @@ require '../includes/header.php';
         <div class="card card-hover h-100">
             <div class="card-body stat">
                 <span class="stat-label">Owner Approvals</span>
-                <span class="stat-value">0</span>
-                <span class="stat-hint">pending manager requests</span>
+                <span class="stat-value"><?= e($pendingApprovals) ?></span>
+                <span class="stat-hint">
+                    <a href="<?= e(url('approvals/index.php')) ?>">pending manager requests</a>
+                </span>
             </div>
         </div>
     </div>

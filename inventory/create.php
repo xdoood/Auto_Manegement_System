@@ -3,8 +3,17 @@
 require '../includes/config.php';
 require_area('inventory_edit');
 
+$user      = current_user();
+$isManager = ($user['role'] === 'manager');
+
 $errors = [];
-$form = ['name' => '', 'description' => '', 'quantity' => '', 'unit_price' => '', 'min_stock' => ''];
+$form = [
+    'name'        => '',
+    'description' => '',
+    'quantity'    => $isManager ? '0' : '',
+    'unit_price'  => '',
+    'min_stock'   => '',
+];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check();
@@ -26,29 +35,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     ];
 
     if (!$errors) {
-        $newId = 0;
+        // A manager may add a part to the catalogue, but stock is added only
+        // through an owner-approved adjustment. The server enforces this.
+        $openingQuantity = $isManager ? 0 : (int)$item['quantity'];
 
-        $result = update_json('inventory.json', function (&$items) use ($item, &$newId) {
-            $newId = next_id($items);
+        $result = with_stock_lock(function () use ($item, $user, $openingQuantity) {
+            $newId = 0;
 
-            $items[] = [
-                'id'          => $newId,
-                'name'        => $item['name'],
-                'description' => $item['description'],
-                'quantity'    => $item['quantity'],
-                'unit_price'  => $item['unit_price'],
-                'min_stock'   => $item['min_stock'],
-            ];
+            $created = update_json('inventory.json', function (&$items) use ($item, &$newId) {
+                $newId = next_id($items);
 
-            return true;
+                $items[] = [
+                    'id'               => $newId,
+                    'name'             => $item['name'],
+                    'description'      => $item['description'],
+                    'quantity'         => 0,
+                    'unit_price'       => $item['unit_price'],
+                    'min_stock'        => $item['min_stock'],
+                    'status'           => 'active',
+                    'last_movement_id' => 0,
+                ];
+
+                return true;
+            });
+
+            if (!$created['ok'] || $newId <= 0) {
+                return ['ok' => false, 'error' => 'The item could not be saved. Please try again.'];
+            }
+
+            if ($openingQuantity > 0) {
+                $stock = apply_stock_changes_locked([[
+                    'key'            => 'opening:' . $newId,
+                    'type'           => 'opening',
+                    'item_id'        => $newId,
+                    'quantity'       => $openingQuantity,
+                    'reference_type' => 'inventory_item',
+                    'reference_id'   => $newId,
+                    'user_id'        => (int)$user['id'],
+                    'note'           => 'Opening stock when the item was created',
+                ]]);
+
+                if (!$stock['ok']) {
+                    return [
+                        'ok'    => false,
+                        'error' => 'The item was saved with zero stock, but the opening stock could not be recorded: '
+                                 . implode(' ', $stock['errors']),
+                    ];
+                }
+            }
+
+            return ['ok' => true, 'id' => $newId];
         });
 
-        if ($result['ok'] && $newId > 0) {
+        if ($result['ok']) {
             set_flash('Item "' . $item['name'] . '" has been added.');
             redirect('inventory/index.php');
         }
 
-        $errors['general'] = 'The item could not be saved. Please try again.';
+        $errors['general'] = $result['error'] ?? 'The item could not be saved. Please try again.';
     }
 }
 
@@ -94,9 +138,15 @@ require '../includes/header.php';
                 <div class="col-md-4">
                     <label class="form-label">Quantity</label>
                     <input type="number" name="quantity" class="form-control" min="0"
-                           value="<?= e($form['quantity']) ?>">
+                           value="<?= e($form['quantity']) ?>"
+                           <?= $isManager ? 'readonly' : '' ?>>
                     <?php if (isset($errors['quantity'])): ?>
                         <div class="text-danger small mt-1"><?= e($errors['quantity']) ?></div>
+                    <?php endif; ?>
+                    <?php if ($isManager): ?>
+                        <div class="stat-hint mt-1">
+                            Managers add items with 0 stock. Use an approval request to add stock.
+                        </div>
                     <?php endif; ?>
                 </div>
 
