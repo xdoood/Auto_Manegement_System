@@ -19,6 +19,13 @@ $id = ctype_digit($id) ? (int)$id : 0;
 // The stock lock also serialises PO creation, so two clicks cannot create
 // two active purchase orders for the same requisition.
 $result = with_stock_lock(function () use ($id, $user) {
+    // Apply any waiting stock movements first, so the quantities below are
+    // the true remaining amounts and never exceed what was approved.
+    $reconcile = reconcile_locked();
+    if (!$reconcile['ok']) {
+        return ['ok' => false, 'error' => 'Stock repair is required: ' . implode(' ', $reconcile['errors'])];
+    }
+
     $requisition = find_by_id(read_json('purchase_requisitions.json'), $id);
 
     if (!$requisition) {

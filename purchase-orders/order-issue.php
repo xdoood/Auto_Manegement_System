@@ -171,19 +171,7 @@ $result = with_stock_lock(function () use ($id, $user, $issueInput, $snapshotInp
 
     // Work out the new status from the ledger.
     $movements = read_json('stock_movements.json');
-    $complete  = true;
-
-    foreach (($order['items'] ?? []) as $line) {
-        $itemId   = (int)($line['item_id'] ?? 0);
-        $ordered  = (int)($line['quantity'] ?? 0);
-        $issued   = issued_for_purchase_order($movements, $id, $itemId);
-
-        if ($issued < $ordered) {
-            $complete = false;
-        }
-    }
-
-    $newStatus = $complete ? 'Issued' : 'Partially Issued';
+    $newStatus = purchase_order_status_from_ledger($order, $movements, $id);
     $saved     = false;
 
     $update = update_json('purchase_orders.json', function (&$rows) use ($id, $newStatus, &$saved) {
@@ -208,14 +196,47 @@ $result = with_stock_lock(function () use ($id, $user, $issueInput, $snapshotInp
         return false;
     });
 
+    // The status write can fail (for example a locked or unwritable file) even
+    // though the stock was already issued. Recompute from the ledger and retry
+    // once before reporting the problem.
     if (!$update['ok'] || !$saved) {
-        return [
-            'ok'    => true,
-            'error' => 'Stock was issued, but the order status could not be saved. Reopen the order.',
-        ];
+        $movements = read_json('stock_movements.json');
+        $retryStatus = purchase_order_status_from_ledger($order, $movements, $id);
+        $retried     = false;
+
+        $retry = update_json('purchase_orders.json', function (&$rows) use ($id, $retryStatus, &$retried) {
+            foreach ($rows as $index => $row) {
+                if ((int)($row['id'] ?? 0) !== $id) {
+                    continue;
+                }
+                if (!in_array($row['status'] ?? '', ['Pending', 'Partially Issued'], true)) {
+                    return false;
+                }
+
+                $rows[$index]['status']     = $retryStatus;
+                $rows[$index]['updated_at'] = date('Y-m-d H:i:s');
+
+                if ($retryStatus === 'Issued') {
+                    $rows[$index]['issued_at'] = date('Y-m-d H:i:s');
+                }
+
+                $retried = true;
+                return true;
+            }
+            return false;
+        });
+
+        if (!$retry['ok'] || !$retried) {
+            return [
+                'ok'    => false,
+                'error' => 'Stock WAS issued for purchase order #' . $id
+                         . ', but the order status could not be saved. The ledger is correct;'
+                         . ' use Re-sync Order Status on the order page to update it.',
+            ];
+        }
     }
 
-    return ['ok' => true, 'error' => '', 'status' => $newStatus];
+    return ['ok' => true, 'error' => '', 'status' => purchase_order_status_from_ledger($order, read_json('stock_movements.json'), $id)];
 });
 
 if (empty($result['ok'])) {

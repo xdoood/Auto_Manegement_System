@@ -971,6 +971,34 @@ function issued_for_purchase_order($movements, $purchaseOrderId, $itemId = null)
     return $total;
 }
 
+// Work out a purchase order's status from its issued quantities.
+// Used by order-issue.php and the Re-sync action so both agree exactly.
+function purchase_order_status_from_ledger($order, $movements, $purchaseOrderId)
+{
+    $complete = true;
+    $anyIssued = false;
+
+    foreach (($order['items'] ?? []) as $line) {
+        $itemId  = (int)($line['item_id'] ?? 0);
+        $ordered = (int)($line['quantity'] ?? 0);
+        $issued  = issued_for_purchase_order($movements, $purchaseOrderId, $itemId);
+
+        if ($issued > 0) {
+            $anyIssued = true;
+        }
+
+        if ($issued < $ordered) {
+            $complete = false;
+        }
+    }
+
+    if ($complete) {
+        return 'Issued';
+    }
+
+    return $anyIssued ? 'Partially Issued' : 'Pending';
+}
+
 // Next issue number for one PO (1, 2, 3 ...).
 function next_issue_number($movements, $purchaseOrderId)
 {

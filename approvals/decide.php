@@ -106,6 +106,9 @@ if ($action === 'reject') {
 }
 
 // ---- Approve: claim, then execute under the stock lock -----------------
+// A request left in "Executing" by an interrupted page is resumed: the claim
+// step accepts it again and the execution block below is idempotent because
+// the movement key is always "adjust:approval:<id>".
 $claimed = false;
 
 $claim = update_json('approvals.json', function (&$rows) use ($id, $user, &$claimed) {
@@ -113,7 +116,16 @@ $claim = update_json('approvals.json', function (&$rows) use ($id, $user, &$clai
         if ((int)($row['id'] ?? 0) !== $id) {
             continue;
         }
-        if (($row['status'] ?? '') !== 'Pending') {
+
+        $status = $row['status'] ?? '';
+
+        if ($status === 'Executing') {
+            // Resume an interrupted run; do not overwrite the original claim.
+            $claimed = true;
+            return true;
+        }
+
+        if ($status !== 'Pending') {
             return false;
         }
 
@@ -224,8 +236,10 @@ $result = with_stock_lock(function () use ($id, $user, $note) {
     $stockResult = apply_stock_changes_locked([$change]);
 
     if (!$stockResult['ok']) {
-        // Leave the request in Executing: a movement may already exist.
-        return ['ok' => false, 'error' => implode(' ', $stockResult['errors']), 'revert' => false];
+        // apply_stock_changes_locked() failed before writing anything, so no
+        // movement for this request can exist. It is safe to return the
+        // request to Pending so the owner can retry.
+        return ['ok' => false, 'error' => implode(' ', $stockResult['errors']), 'revert' => true];
     }
 
     // 6. Finalise with the real before/after values.

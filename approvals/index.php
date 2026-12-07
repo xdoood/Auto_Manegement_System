@@ -185,6 +185,19 @@ require '../includes/header.php';
                             </button>
                         </div>
                     </form>
+                <?php elseif ($status === 'Executing' && $user['role'] === 'owner'): ?>
+                    <hr>
+                    <div class="alert alert-warning py-2">
+                        This request started but did not finish. Resume it to apply the change.
+                        Only one stock movement can ever be created for a request.
+                    </div>
+                    <form method="post" action="<?= e(url('approvals/decide.php')) ?>" novalidate
+                          data-confirm="Resume and finish this stock adjustment?">
+                        <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                        <input type="hidden" name="id" value="<?= e($approval['id']) ?>">
+                        <input type="hidden" name="action" value="approve">
+                        <button class="btn btn-brand btn-sm">Resume Approval</button>
+                    </form>
                 <?php elseif ($status === 'Pending' && $user['role'] === 'manager'
                           && (int)($approval['requester_id'] ?? 0) === (int)$user['id']): ?>
                     <form method="post" action="<?= e(url('approvals/decide.php')) ?>" class="mt-3"

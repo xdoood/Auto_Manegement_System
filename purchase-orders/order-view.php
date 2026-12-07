@@ -74,6 +74,16 @@ foreach (($order['items'] ?? []) as $line) {
 $open          = in_array($status, ['Pending', 'Partially Issued'], true);
 $canIssue      = $open && !$legacy && can('purchase_orders');
 $canCancel     = false;
+
+// The status stored on the order may be behind the ledger if an earlier
+// status write failed. Only show Re-sync when the two disagree.
+$ledgerStatus = $legacy ? $status : purchase_order_status_from_ledger($order, $movements, $id);
+$canResync    = !$legacy
+                && $open
+                && in_array($user['role'], ['owner', 'engineer'], true)
+                && $status !== 'Cancelled'
+                && $ledgerStatus !== $status;
+
 if ($open && !$legacy) {
     if ($user['role'] === 'owner') {
         $canCancel = true;
@@ -211,6 +221,27 @@ require '../includes/header.php';
         </div>
     </div>
 </div>
+
+<?php if ($canResync): ?>
+    <div class="alert alert-warning">
+        <strong>Order status is out of step with the stock ledger.</strong>
+        The stored status is "<?= e($status) ?>" but the issued quantities say "<?= e($ledgerStatus) ?>".
+        This happens when a status save failed after the parts were issued.
+        Run the re-sync to update the status. It cannot change stock.
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-body">
+            <h6 class="section-title">Re-sync Order Status</h6>
+            <form method="post" action="<?= e(url('purchase-orders/order-resync.php')) ?>"
+                  data-confirm="Recalculate this order status from the stock ledger?">
+                <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                <input type="hidden" name="id" value="<?= e($order['id']) ?>">
+                <button class="btn btn-brand btn-sm">Re-sync Order Status</button>
+            </form>
+        </div>
+    </div>
+<?php endif; ?>
 
 <?php if ($canIssue): ?>
     <div class="card mb-3">

@@ -171,163 +171,223 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
             || (int)($fresh['technician_id'] ?? 0) !== (int)$user['id']) {
             $errors['general'] = 'This job order is no longer open for a report. Reload the page.';
         } else {
-            $saved     = false;
-            $reportId  = 0;
-            $reportDate = $existing['date'] ?? date('Y-m-d');
+            // ---- Step 1: decide the report ID and its revision -----------
+            // The parts request is saved before the report, so the report ID
+            // has to be chosen here and reused when the technician resubmits
+            // after a failure.
+            $saved          = false;
+            $reportId       = 0;
+            $reportDate     = $existing['date'] ?? date('Y-m-d');
+            $reportRevision = (int)($existing['revision'] ?? 1);
+            $targetRevision = 1;
 
-            $result = update_json('reports.json', function (&$reports) use (
-                $id, $user, $clean, $spareParts, $reportDate, &$saved, &$reportId
+            if ($existing) {
+                // A revision only counts when the content really changed.
+                $changed = ($existing['examination_results'] ?? '') !== $clean['examination_results']
+                        || ($existing['problems'] ?? '') !== $clean['problems']
+                        || ($existing['repairs'] ?? '') !== $clean['repairs']
+                        || ($existing['notes'] ?? '') !== $clean['notes']
+                        || ($existing['spare_parts'] ?? []) != $spareParts;
+
+                $targetRevision = $changed ? $reportRevision + 1 : $reportRevision;
+                $reportId       = (int)($existing['id'] ?? 0);
+            } else {
+                // Reuse the report ID of a request left behind by an earlier
+                // failed save, so a resubmit never creates a second request.
+                foreach (read_json('purchase_requisitions.json') as $requisition) {
+                    if ((int)($requisition['job_order_id'] ?? 0) === $id) {
+                        $reportId = (int)($requisition['report_id'] ?? 0);
+                        break;
+                    }
+                }
+                if ($reportId < 1) {
+                    $reportId = next_id(read_json('reports.json'));
+                }
+            }
+
+            // ---- Step 2: parts requisition (PR) --------------------------
+            // The report's spare-parts rows are the technician's request.
+            // One PR per report; the same PR is revised when the report is
+            // resubmitted after a return. Saving it first means a failure can
+            // never leave a saved report without its parts request.
+            $requisitionError = '';
+            $requisitionId    = 0;
+            $reportChanged    = $existing ? $changed : true;
+
+            $prResult = update_json('purchase_requisitions.json', function (&$requisitions) use (
+                $reportId, $id, $user, $spareParts, $targetRevision, $reportChanged,
+                &$requisitionError, &$requisitionId
             ) {
-                foreach ($reports as $index => $row) {
-                    if ((int)($row['job_order_id'] ?? 0) !== $id) {
+                $now = date('Y-m-d H:i:s');
+
+                foreach ($requisitions as $index => $requisition) {
+                    if ((int)($requisition['report_id'] ?? 0) !== $reportId) {
                         continue;
                     }
 
-                    // Reuse the same report record when it is corrected and resubmitted.
-                    $reports[$index]['technician_id']       = (int)$user['id'];
-                    $reports[$index]['examination_results'] = $clean['examination_results'];
-                    $reports[$index]['problems']            = $clean['problems'];
-                    $reports[$index]['repairs']             = $clean['repairs'];
-                    $reports[$index]['spare_parts']         = $spareParts;
-                    $reports[$index]['notes']               = $clean['notes'];
-                    $reports[$index]['updated_at']          = date('Y-m-d H:i:s');
+                    $requisitionId = (int)($requisition['id'] ?? 0);
 
-                    // A resubmitted report is no longer approved or returned.
-                    $reports[$index]['review_status'] = '';
-                    $reports[$index]['review_notes']  = '';
-
-                    $saved    = true;
-                    $reportId = (int)($row['id'] ?? 0);
-                    return true;
-                }
-
-                $newId = next_id($reports);
-
-                $reports[] = [
-                    'id'                  => $newId,
-                    'job_order_id'        => $id,
-                    'technician_id'       => (int)$user['id'],
-                    'examination_results' => $clean['examination_results'],
-                    'problems'            => $clean['problems'],
-                    'repairs'             => $clean['repairs'],
-                    'spare_parts'         => $spareParts,
-                    'notes'               => $clean['notes'],
-                    'date'                => $reportDate,
-                    'created_at'          => date('Y-m-d H:i:s'),
-                    'review_status'       => '',
-                ];
-
-                $saved    = true;
-                $reportId = $newId;
-                return true;
-            });
-
-            if ($result['ok'] && $saved) {
-                // ---- Parts requisition (PR) ---------------------------------
-                // The report's spare-parts rows are the technician's request.
-                // One PR per report; the same PR is revised when the report is
-                // resubmitted after a return.
-                $requisitionError = '';
-                $requisitionId    = 0;
-
-                $prResult = update_json('purchase_requisitions.json', function (&$requisitions) use (
-                    $reportId, $id, $user, $spareParts, &$requisitionError, &$requisitionId
-                ) {
-                    $now = date('Y-m-d H:i:s');
-
-                    foreach ($requisitions as $index => $requisition) {
-                        if ((int)($requisition['report_id'] ?? 0) !== $reportId) {
-                            continue;
-                        }
-
-                        $requisitionId = (int)($requisition['id'] ?? 0);
-
-                        // Issued stock can never be taken back by a revision.
-                        $movements = read_json('stock_movements.json');
-                        if (issued_for_requisition($movements, $requisitionId) > 0) {
-                            $requisitionError = 'Parts have already been issued for this request, so it cannot be revised.';
-                            return false;
-                        }
-
-                        $purchaseOrders = read_json('purchase_orders.json');
-                        if (active_purchase_order_for($purchaseOrders, $requisitionId)) {
-                            $requisitionError = 'A purchase order already exists for this request, so it cannot be revised.';
-                            return false;
-                        }
-
-                        // Keep the previous decision in history.
-                        $history = $requisition['history'] ?? [];
-                        if (!empty($requisition['decided_by'])
-                            || !empty($requisition['decided_at'])
-                            || in_array($requisition['status'] ?? '', ['Rejected', 'Approved', 'Cancelled'], true)) {
-                            $history[] = [
-                                'revision'          => (int)($requisition['revision'] ?? 1),
-                                'status'            => $requisition['status'] ?? '',
-                                'items'             => $requisition['items'] ?? [],
-                                'decided_by'        => $requisition['decided_by'] ?? null,
-                                'decided_at'        => $requisition['decided_at'] ?? null,
-                                'decision_note'     => $requisition['decision_note'] ?? '',
-                                'purchase_order_id' => $requisition['purchase_order_id'] ?? null,
-                            ];
-                        }
-
-                        if (!$spareParts) {
-                            $requisitions[$index]['items']         = [];
-                            $requisitions[$index]['status']        = 'Cancelled';
-                            $requisitions[$index]['decision_note'] = 'No parts requested on this report revision.';
-                            $requisitions[$index]['updated_at']    = $now;
-                            return true;
-                        }
-
-                        $requisitions[$index]['job_order_id']      = $id;
-                        $requisitions[$index]['requested_by']      = (int)$user['id'];
-                        $requisitions[$index]['items']             = $spareParts;
-                        $requisitions[$index]['status']            = 'Pending';
-                        $requisitions[$index]['revision']          = (int)($requisition['revision'] ?? 1) + 1;
-                        $requisitions[$index]['decided_by']        = null;
-                        $requisitions[$index]['decided_at']        = null;
-                        $requisitions[$index]['decision_note']     = '';
-                        $requisitions[$index]['purchase_order_id'] = null;
-                        $requisitions[$index]['history']           = $history;
-                        $requisitions[$index]['updated_at']        = $now;
-
-                        return true;
-                    }
-
-                    // No PR yet. A report without parts creates none.
-                    if (!$spareParts) {
+                    // Issued stock can never be taken back by a revision.
+                    $movements = read_json('stock_movements.json');
+                    if (issued_for_requisition($movements, $requisitionId) > 0) {
+                        $requisitionError = 'Parts have already been issued for this request, so it cannot be revised.';
                         return false;
                     }
 
-                    $newId = next_id($requisitions);
+                    $purchaseOrders = read_json('purchase_orders.json');
+                    if (active_purchase_order_for($purchaseOrders, $requisitionId)) {
+                        $requisitionError = 'A purchase order already exists for this request, so it cannot be revised.';
+                        return false;
+                    }
 
-                    $requisitions[] = [
-                        'id'                => $newId,
-                        'job_order_id'      => $id,
-                        'report_id'         => $reportId,
-                        'requested_by'      => (int)$user['id'],
-                        'items'             => $spareParts,
-                        'status'            => 'Pending',
-                        'revision'          => 1,
-                        'created_at'        => $now,
-                        'updated_at'        => $now,
-                        'decided_by'        => null,
-                        'decided_at'        => null,
-                        'decision_note'     => '',
-                        'purchase_order_id' => null,
-                        'history'           => [],
+                    // Nothing changed on the report and the request is still
+                    // waiting, so it stays exactly as it is. This covers a
+                    // resubmit after a failed save, and requests saved before
+                    // the report revision was recorded on them.
+                    if (!$reportChanged
+                        && ($requisition['status'] ?? '') === 'Pending'
+                        && ($requisition['items'] ?? []) == $spareParts) {
+                        return true;
+                    }
+
+                    // Already revised for exactly this report revision: a
+                    // resubmit after a failed save must not bump it again.
+                    if ((int)($requisition['source_report_revision'] ?? 0) === $targetRevision) {
+                        return true;
+                    }
+
+                    // Keep the previous decision in history, but only once.
+                    $history = $requisition['history'] ?? [];
+                    $last    = $history ? $history[count($history) - 1] : null;
+
+                    $alreadyLogged = $last
+                        && (int)($last['revision'] ?? 0) === (int)($requisition['revision'] ?? 1)
+                        && (string)($last['decided_at'] ?? '') === (string)($requisition['decided_at'] ?? '');
+
+                    if (!$alreadyLogged
+                        && (!empty($requisition['decided_by'])
+                            || !empty($requisition['decided_at'])
+                            || in_array($requisition['status'] ?? '', ['Rejected', 'Approved', 'Cancelled'], true))) {
+                        $history[] = [
+                            'revision'          => (int)($requisition['revision'] ?? 1),
+                            'status'            => $requisition['status'] ?? '',
+                            'items'             => $requisition['items'] ?? [],
+                            'decided_by'        => $requisition['decided_by'] ?? null,
+                            'decided_at'        => $requisition['decided_at'] ?? null,
+                            'decision_note'     => $requisition['decision_note'] ?? '',
+                            'purchase_order_id' => $requisition['purchase_order_id'] ?? null,
+                        ];
+                    }
+
+                    if (!$spareParts) {
+                        $requisitions[$index]['items']                  = [];
+                        $requisitions[$index]['status']                 = 'Cancelled';
+                        $requisitions[$index]['decision_note']          = 'No parts requested on this report revision.';
+                        $requisitions[$index]['source_report_revision'] = $targetRevision;
+                        $requisitions[$index]['updated_at']             = $now;
+                        return true;
+                    }
+
+                    $requisitions[$index]['job_order_id']           = $id;
+                    $requisitions[$index]['requested_by']           = (int)$user['id'];
+                    $requisitions[$index]['items']                  = $spareParts;
+                    $requisitions[$index]['status']                 = 'Pending';
+                    $requisitions[$index]['revision']               = (int)($requisition['revision'] ?? 1) + 1;
+                    $requisitions[$index]['source_report_revision'] = $targetRevision;
+                    $requisitions[$index]['decided_by']             = null;
+                    $requisitions[$index]['decided_at']             = null;
+                    $requisitions[$index]['decision_note']          = '';
+                    $requisitions[$index]['purchase_order_id']      = null;
+                    $requisitions[$index]['history']                = $history;
+                    $requisitions[$index]['updated_at']             = $now;
+
+                    return true;
+                }
+
+                // No PR yet. A report without parts creates none.
+                if (!$spareParts) {
+                    return false;
+                }
+
+                $newId = next_id($requisitions);
+
+                $requisitions[] = [
+                    'id'                     => $newId,
+                    'job_order_id'           => $id,
+                    'report_id'              => $reportId,
+                    'requested_by'           => (int)$user['id'],
+                    'items'                  => $spareParts,
+                    'status'                 => 'Pending',
+                    'revision'               => 1,
+                    'source_report_revision' => $targetRevision,
+                    'created_at'             => $now,
+                    'updated_at'             => $now,
+                    'decided_by'             => null,
+                    'decided_at'             => null,
+                    'decision_note'          => '',
+                    'purchase_order_id'      => null,
+                    'history'                => [],
+                ];
+
+                $requisitionId = $newId;
+                return true;
+            });
+
+            if (!$prResult['ok']) {
+                $errors['general'] = 'The parts request could not be saved, so the report was not saved. Please try again.';
+            } elseif ($requisitionError !== '') {
+                $errors['general'] = $requisitionError;
+            } else {
+                // ---- Step 3: save the report -----------------------------
+                $result = update_json('reports.json', function (&$reports) use (
+                    $id, $user, $clean, $spareParts, $reportDate, $reportId, $targetRevision, &$saved
+                ) {
+                    foreach ($reports as $index => $row) {
+                        if ((int)($row['job_order_id'] ?? 0) !== $id) {
+                            continue;
+                        }
+
+                        // Reuse the same report record when it is corrected and resubmitted.
+                        $reports[$index]['technician_id']       = (int)$user['id'];
+                        $reports[$index]['examination_results'] = $clean['examination_results'];
+                        $reports[$index]['problems']            = $clean['problems'];
+                        $reports[$index]['repairs']             = $clean['repairs'];
+                        $reports[$index]['spare_parts']         = $spareParts;
+                        $reports[$index]['notes']               = $clean['notes'];
+                        $reports[$index]['revision']            = $targetRevision;
+                        $reports[$index]['updated_at']          = date('Y-m-d H:i:s');
+
+                        // A resubmitted report is no longer approved or returned.
+                        $reports[$index]['review_status'] = '';
+                        $reports[$index]['review_notes']  = '';
+
+                        $saved = true;
+                        return true;
+                    }
+
+                    $reports[] = [
+                        'id'                  => $reportId,
+                        'job_order_id'        => $id,
+                        'technician_id'       => (int)$user['id'],
+                        'examination_results' => $clean['examination_results'],
+                        'problems'            => $clean['problems'],
+                        'repairs'             => $clean['repairs'],
+                        'spare_parts'         => $spareParts,
+                        'notes'               => $clean['notes'],
+                        'date'                => $reportDate,
+                        'revision'            => $targetRevision,
+                        'created_at'          => date('Y-m-d H:i:s'),
+                        'review_status'       => '',
                     ];
 
-                    $requisitionId = $newId;
+                    $saved = true;
                     return true;
                 });
 
-                if (!$prResult['ok']) {
-                    $errors['general'] = 'The report was saved, but the parts requisition could not be saved. Please try again.';
-                } elseif ($requisitionError !== '') {
-                    $errors['general'] = $requisitionError;
+                if (!$result['ok'] || !$saved) {
+                    $errors['general'] = 'The parts request was saved, but the report could not be saved. Please submit again to finish.';
                 } else {
-                    // The report and its PR exist, so the job can move to review.
+                    // ---- Step 4: the job can move to review --------------
                     $moved = false;
 
                     $statusResult = update_json('job_orders.json', function (&$orders) use ($id, $user, &$moved) {
@@ -373,10 +433,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
                         redirect('job-orders/view.php?id=' . $id);
                     }
 
-                    $errors['general'] = 'The report was saved, but the job order could not be moved to review. Please try again.';
+                    $errors['general'] = 'The report and parts request were saved, but the job order could not be moved to review. Please submit again to finish.';
                 }
-            } else {
-                $errors['general'] = 'The report could not be saved. Please try again.';
             }
         }
     }
