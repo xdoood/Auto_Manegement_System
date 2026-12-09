@@ -1,8 +1,55 @@
 <?php
-require '../includes/config.php'; require_area('approvals_view');
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') { set_flash('Use the approval request page to make a decision.', 'warning'); redirect('approvals/index.php'); }
-csrf_check(); $user=current_user(); $id=post_string('id'); $id=ctype_digit($id)?(int)$id:0; $action=post_string('action'); $note=trim(post_string('decision_note'));
-if(mb_strlen($note)>1000){set_flash('The decision note must not be more than 1000 characters.','warning');redirect('approvals/index.php');}
-if($action==='cancel'){if($user['role']!=='manager'){http_response_code(403);exit('Only the manager who created a request can cancel it.');}$pdo=db();$pdo->beginTransaction();$ok=false;try{$r=db_one('SELECT * FROM approvals WHERE id=? FOR UPDATE',[$id]);if($r&&(int)$r['requester_id']===(int)$user['id']&&$r['status']==='Pending'){db_run('UPDATE approvals SET status="Cancelled",decided_by=?,decided_at=?,decision_note=? WHERE id=?',[$user['id'],date('Y-m-d H:i:s'),'Cancelled by requester.',$id]);$ok=true;}if($ok)$pdo->commit();else$pdo->rollBack();}catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();}set_flash($ok?'Approval request #'.$id.' was cancelled.':'The request could not be cancelled.',$ok?'success':'warning');redirect('approvals/index.php');}
-require_role('owner'); if(!in_array($action,['approve','reject'],true)){set_flash('Choose Approve or Reject.','warning');redirect('approvals/index.php');} if($action==='reject'&&mb_strlen($note)<5){set_flash('Write a short note explaining the rejection.','warning');redirect('approvals/index.php');}
-$pdo=db();$pdo->beginTransaction();$ok=false;$error='';try{$a=db_one('SELECT * FROM approvals WHERE id=? FOR UPDATE',[$id]);if(!$a||$a['status']!=='Pending')throw new RuntimeException($action==='reject'?'Only a pending request can be rejected.':'This request cannot be approved. It may already be decided.');$now=date('Y-m-d H:i:s');if($action==='reject'){db_run('UPDATE approvals SET status="Rejected",decided_by=?,decided_at=?,decision_note=? WHERE id=?',[$user['id'],$now,$note,$id]);}else{if($a['action_type']!=='stock_adjustment')throw new RuntimeException('Unknown approval type.');$i=db_one('SELECT * FROM inventory WHERE id=? FOR UPDATE',[(int)$a['related_id']]);if(!$i||$i['status']==='archived')throw new RuntimeException('The inventory item is missing or archived.');$target=(int)$a['quantity'];if($target<0||$target>100000)throw new RuntimeException('The requested target quantity is out of range.');$before=(int)$i['quantity'];$key='adjust:approval:'.$id;if(db_one('SELECT id FROM stock_movements WHERE `key`=?',[$key]))throw new RuntimeException('This request has already created a stock movement.');db_run('INSERT INTO stock_movements (`key`,type,item_id,item_name,quantity,quantity_before,quantity_after,reference_type,reference_id,user_id,`date`,created_at,note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',[$key,'adjustment',$i['id'],$i['name'],$target-$before,$before,$target,'approval',$id,$user['id'],date('Y-m-d'),$now,'Owner-approved stock adjustment #'.$id]);db_run('UPDATE inventory SET quantity=? WHERE id=?',[$target,$i['id']]);db_run('UPDATE approvals SET status="Approved",decided_by=?,decided_at=?,decision_note=?,executed_at=?,quantity_before=?,quantity_after=? WHERE id=?',[$user['id'],$now,$note,$now,$before,$target,$id]);}$ok=true;$pdo->commit();}catch(Throwable $e){$error=$e->getMessage();if($pdo->inTransaction())$pdo->rollBack();}set_flash($ok?($action==='reject'?'Approval request #'.$id.' was rejected.':'Approval request #'.$id.' was approved and the stock adjustment was applied.'):($error?:'The request could not be processed.'),$ok?'success':'warning');redirect('approvals/index.php');
+require '../includes/config.php';
+require_area('approvals_view');
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    set_flash('Use the approval request page to make a decision.', 'warning');
+    redirect('approvals/index.php');
+}
+
+csrf_check();
+$user = current_user();
+$id = post_string('id');
+$id = ctype_digit($id) ? (int)$id : 0;
+$action = post_string('action');
+$note = trim(post_string('decision_note'));
+
+if (mb_strlen($note) > 1000) {
+    set_flash('The decision note must not be more than 1000 characters.', 'warning');
+    redirect('approvals/index.php');
+}
+
+if ($action === 'cancel') {
+    if ($user['role'] !== 'manager') {
+        http_response_code(403);
+        exit('Only the manager who created a request can cancel it.');
+    }
+
+    $result = db_cancel_stock_adjustment_request($id, (int)$user['id']);
+    if ($result['ok'] && $result['value']) {
+        set_flash('Approval request #' . $id . ' was cancelled.');
+    } else {
+        set_flash('The request could not be cancelled.', 'warning');
+    }
+    redirect('approvals/index.php');
+}
+
+require_role('owner');
+if (!in_array($action, ['approve', 'reject'], true)) {
+    set_flash('Choose Approve or Reject.', 'warning');
+    redirect('approvals/index.php');
+}
+if ($action === 'reject' && mb_strlen($note) < 5) {
+    set_flash('Write a short note explaining the rejection.', 'warning');
+    redirect('approvals/index.php');
+}
+
+$result = db_decide_stock_adjustment_request($id, (int)$user['id'], $action, $note);
+if (!$result['ok']) {
+    set_flash($result['error'] ?? 'The request could not be processed.', 'warning');
+} elseif ($action === 'reject') {
+    set_flash('Approval request #' . $id . ' was rejected.');
+} else {
+    set_flash('Approval request #' . $id . ' was approved and the stock adjustment was applied.');
+}
+redirect('approvals/index.php');

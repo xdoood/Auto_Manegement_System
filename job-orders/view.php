@@ -5,6 +5,65 @@ require_area('job_orders');
 
 $user = current_user();
 
+$action = $_SERVER['REQUEST_METHOD'] === 'POST' ? post_string('action') : '';
+
+if ($action === 'assign' || $action === 'complete') {
+    require_area('job_orders_manage');
+    csrf_check();
+
+    $id = post_string('id');
+    $id = ctype_digit($id) ? (int)$id : 0;
+
+    if ($action === 'assign') {
+        if ($id <= 0) {
+            set_flash('That job order could not be found.', 'warning');
+            redirect('job-orders/index.php');
+        }
+
+        $technicianId = post_string('technician_id');
+        $technicianId = ctype_digit($technicianId) ? (int)$technicianId : 0;
+
+        // The technician must exist, be a technical employee and be active.
+        $technician = find_by_id(get_users(), $technicianId);
+
+        if (!$technician
+            || ($technician['role'] ?? '') !== 'technical'
+            || ($technician['status'] ?? 'active') !== 'active') {
+            set_flash('Choose an active technical employee.', 'danger');
+            redirect('job-orders/view.php?id=' . $id);
+        }
+
+        $result = db_assign_job_order($id, $technicianId, (int)$user['id']);
+        $changed = ($result['value'] ?? '') === 'assigned';
+        $blocked = ($result['value'] ?? '') === 'blocked';
+
+        if (!$result['ok']) {
+            set_flash('The assignment could not be saved. Please try again.', 'danger');
+        } elseif ($blocked) {
+            set_flash('This job order has already started, so it cannot be reassigned.', 'warning');
+        } elseif (!$changed) {
+            set_flash('That job order no longer exists.', 'warning');
+        } else {
+            set_flash('Job order #' . $id . ' has been assigned to ' . $technician['name'] . '.');
+        }
+    } else {
+        $result = db_complete_job_order($id, (int)$user['id']);
+        $completed = $result['value'] ?? false;
+
+        if (!$result['ok']) {
+            set_flash('The job order could not be completed. Please try again.', 'danger');
+        } elseif ($completed === 'pending_requisition') {
+            set_flash('Approve, reject or cancel the pending parts requisition before completing this job order.', 'warning');
+        } elseif (!$completed) {
+            set_flash('Only an approved job order can be marked completed.', 'warning');
+        } else {
+            set_flash('Job order #' . $id . ' is completed.');
+        }
+    }
+
+    redirect('job-orders/view.php?id=' . $id);
+}
+
 $id = $_GET['id'] ?? '';
 $id = is_string($id) && ctype_digit($id) ? (int)$id : 0;
 
@@ -49,7 +108,7 @@ $reopenError = '';
 // ---- Return an approved job for report revision -----------------------
 // Only a manager/owner/engineer may reopen, and only before any part was
 // issued. This lets the technician correct the report and the PR.
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'reopen') {
+if ($action === 'reopen') {
     csrf_check();
 
     if (!can('job_orders_manage')) {
@@ -184,7 +243,8 @@ require '../includes/header.php';
         <div class="card-body">
             <h6 class="section-title">Assign Technician</h6>
 
-            <form method="post" action="<?= e(url('job-orders/assign.php')) ?>" class="row g-2 align-items-end">
+            <form method="post" class="row g-2 align-items-end">
+                <input type="hidden" name="action" value="assign">
                 <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                 <input type="hidden" name="id" value="<?= e($order['id']) ?>">
 
@@ -381,8 +441,9 @@ require '../includes/header.php';
                 </div>
             <?php endif; ?>
 
-            <form method="post" action="<?= e(url('job-orders/complete.php')) ?>" class="mb-4"
+            <form method="post" class="mb-4"
                   data-confirm="Mark this job order as completed?">
+                <input type="hidden" name="action" value="complete">
                 <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                 <input type="hidden" name="id" value="<?= e($order['id']) ?>">
                 <button class="btn btn-brand">Mark Completed</button>

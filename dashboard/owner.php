@@ -152,7 +152,7 @@ require '../includes/header.php';
                 </table>
 
                 <p class="stat-hint mt-3 mb-0">
-                    Figures come from data/financials.json, which holds demonstration data only.
+                    Figures shown are demonstration data.
                 </p>
             </div>
         </div>

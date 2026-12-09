@@ -49,9 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $hash = password_hash($new, PASSWORD_DEFAULT);
 
-            $result = db_run('UPDATE users SET password = ? WHERE id = ?', [$hash, (int)$user['id']]);
-
-            if ($result->rowCount() > 0) {
+            if (db_update_password((int)$user['id'], $hash)) {
                 set_flash('Your password has been changed.');
                 redirect('profile/index.php');
             }
@@ -82,17 +80,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if (!$errors) {
-            $emailTaken  = false;
-            $emailTaken = db_one('SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id <> ?',
-                [$form['email'], (int)$user['id']]);
+            $result = db_update_profile((int)$user['id'], $form);
 
-            if (!$emailTaken) {
-                $result = db_run('UPDATE users SET name = ?, email = ?, phone = ? WHERE id = ?',
-                    [$form['name'], $form['email'], $form['phone'], (int)$user['id']]);
-            }
-
-            if (!$emailTaken && $result->rowCount() > 0) {
-                // Keep the session copy in step with the file.
+            if ($result === 'updated') {
+                // Keep the session copy in step with the saved profile.
                 $_SESSION['user']['name']  = $form['name'];
                 $_SESSION['user']['email'] = $form['email'];
 
@@ -100,9 +91,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 redirect('profile/index.php');
             }
 
-            if ($emailTaken) {
+            if ($result === 'email_taken') {
                 $errors['details'] = 'That email is already used by another account.';
-            } elseif (!isset($result) || $result->rowCount() < 1) {
+            } else {
                 $errors['details'] = 'Your profile could not be saved. Please try again.';
             }
         }

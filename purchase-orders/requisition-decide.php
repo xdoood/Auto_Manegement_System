@@ -17,10 +17,11 @@ $user = current_user();
 $id = post_string('id');
 $id = ctype_digit($id) ? (int)$id : 0;
 
-$action = post_string('action');
-$note   = trim(post_string('decision_note'));
+$action   = post_string('action');
+$note     = trim(post_string('decision_note'));
+$statuses = ['approve' => 'Approved', 'reject' => 'Rejected', 'cancel' => 'Cancelled'];
 
-if (!in_array($action, ['approve', 'reject', 'cancel'], true)) {
+if (!isset($statuses[$action])) {
     set_flash('Choose Approve, Reject or Cancel.', 'warning');
     redirect('purchase-orders/requisition-view.php?id=' . $id);
 }
@@ -35,81 +36,20 @@ if ($action === 'reject' && mb_strlen($note) < 5) {
     redirect('purchase-orders/requisition-view.php?id=' . $id);
 }
 
-$requisition = find_by_id(get_requisitions(), $id);
-
-if (!$requisition) {
-    http_response_code(404);
-    exit('Requisition not found.');
-}
-
-if (($requisition['status'] ?? '') !== 'Pending') {
-    set_flash('Only a pending requisition can be decided.', 'warning');
-    redirect('purchase-orders/requisition-view.php?id=' . $id);
-}
-
-$purchaseOrders = get_purchase_orders();
-if (active_purchase_order_for($purchaseOrders, $id)) {
-    set_flash('This requisition already has an open purchase order.', 'warning');
-    redirect('purchase-orders/requisition-view.php?id=' . $id);
-}
-
-$newStatus = 'Approved';
-$word      = 'approved';
-
-if ($action === 'reject') {
-    $newStatus = 'Rejected';
-    $word      = 'rejected';
-} elseif ($action === 'cancel') {
-    $newStatus = 'Cancelled';
-    $word      = 'cancelled';
-}
-
-$saved  = false;
-$reason = '';
-
-$result = update_json('purchase_requisitions.json', function (&$rows) use (
-    $id, $user, $action, $newStatus, $note, &$saved, &$reason
-) {
-    foreach ($rows as $index => $row) {
-        if ((int)($row['id'] ?? 0) !== $id) {
-            continue;
-        }
-
-        // Re-check inside the lock: the page may be stale.
-        if (($row['status'] ?? '') !== 'Pending') {
-            return false;
-        }
-
-        if ($action === 'approve') {
-            // The report must be approved before the parts request.
-            $jobOrders = get_job_orders();
-            $jobOrder  = find_by_id($jobOrders, (int)($row['job_order_id'] ?? 0));
-
-            if (!$jobOrder || ($jobOrder['status'] ?? '') !== 'Approved') {
-                $reason = 'The job order must be approved before the requisition can be approved.';
-                return false;
-            }
-        }
-
-        $rows[$index]['status']       = $newStatus;
-        $rows[$index]['decided_by']   = (int)$user['id'];
-        $rows[$index]['decided_at']   = date('Y-m-d H:i:s');
-        $rows[$index]['decision_note'] = $note;
-        $rows[$index]['updated_at']   = date('Y-m-d H:i:s');
-
-        $saved = true;
-        return true;
-    }
-
-    return false;
-});
+$status = $statuses[$action];
+$result = db_decide_requisition($id, (int)$user['id'], $status, $note);
 
 if (!$result['ok']) {
-    set_flash('The decision could not be saved. Please try again.', 'danger');
-} elseif (!$saved) {
-    set_flash($reason !== '' ? $reason : 'This requisition can no longer be decided.', 'warning');
+    if (isset($result['error'])) {
+        set_flash($result['error'], 'warning');
+    } else {
+        set_flash('The decision could not be saved. Please try again.', 'danger');
+    }
+} elseif (!$result['value']) {
+    http_response_code(404);
+    exit('Requisition not found.');
 } else {
-    set_flash('Requisition #' . $id . ' was ' . $word . '.');
+    set_flash('Requisition #' . $id . ' was ' . strtolower($status) . '.');
 }
 
 redirect('purchase-orders/requisition-view.php?id=' . $id);

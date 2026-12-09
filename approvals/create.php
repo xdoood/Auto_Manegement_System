@@ -45,8 +45,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (!$errors) {
-        db_run('INSERT INTO approvals (requester_id, action_type, related_type, related_id, description, quantity, quantity_at_request, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)', [(int)$user['id'], 'stock_adjustment', 'inventory_item', (int)$item['id'], $form['description'], (int)$form['quantity'], (int)$item['quantity'], 'Pending', date('Y-m-d H:i:s')]);
-        $newId = (int)db()->lastInsertId();
+        $newId = db_create_stock_adjustment_request((int)$user['id'], $item, $form);
         if ($newId > 0) {
             set_flash('Approval request #' . $newId . ' was sent to the owner.');
             redirect('approvals/index.php');

@@ -64,9 +64,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($formError === '') {
-        $result = db_run('UPDATE cars SET service_interval_months = ? WHERE id = ?', [$newInterval, $id]);
-
-        if ($result->rowCount() > 0 || db_one('SELECT id FROM cars WHERE id = ?', [$id])) {
+        if (db_update_service_interval($id, $newInterval)) {
             set_flash('The service interval for this vehicle is now every '
                 . $newInterval . ' months.');
             redirect('cars/view.php?id=' . $id);

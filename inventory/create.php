@@ -39,25 +39,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // through an owner-approved adjustment. The server enforces this.
         $openingQuantity = $isManager ? 0 : (int)$item['quantity'];
 
-        $pdo = db();
-        $pdo->beginTransaction();
-        try {
-            db_run('INSERT INTO inventory (name,description,quantity,unit_price,min_stock,status) VALUES (?,?,?,?,?,?)', [$item['name'],$item['description'],0,$item['unit_price'],$item['min_stock'],'active']);
-            $newId=(int)$pdo->lastInsertId();
-
-            if ($openingQuantity > 0) {
-                $lockedItem = db_one('SELECT * FROM inventory WHERE id = ? FOR UPDATE', [$newId]);
-                $before = (int)$lockedItem['quantity'];
-                $after = $before + $openingQuantity;
-                db_run('INSERT INTO stock_movements (`key`, type, item_id, item_name, quantity, quantity_before, quantity_after, reference_type, reference_id, user_id, `date`, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-                    'opening:' . $newId, 'opening', $newId, $lockedItem['name'], $openingQuantity,
-                    $before, $after, 'inventory_item', $newId, (int)$user['id'], date('Y-m-d'),
-                    date('Y-m-d H:i:s'), 'Opening stock when the item was created'
-                ]);
-                db_run('UPDATE inventory SET quantity = ? WHERE id = ?', [$after, $newId]);
-                }
-            $pdo->commit(); $result=['ok'=>true,'id'=>$newId];
-        } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); $result=['ok'=>false,'error'=>$e->getMessage()]; }
+        $result = db_create_inventory_item($item, $openingQuantity, (int)$user['id']);
 
         if ($result['ok']) {
             set_flash('Item "' . $item['name'] . '" has been added.');

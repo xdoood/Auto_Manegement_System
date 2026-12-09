@@ -91,26 +91,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$errors) {
         $passwordHash = password_hash($password, PASSWORD_DEFAULT);
 
-        try {
-            db_run('INSERT INTO users (username, name, email, phone, age, gender, password, role, status)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-                $form['username'], $form['name'], $form['email'], $form['phone'], (int)$form['age'],
-                $form['gender'], $passwordHash, 'customer', 'active'
-            ]);
+        $result = db_register_customer($form, $passwordHash);
+        if ($result['ok']) {
             set_flash('Your account has been created. You can log in now.');
             redirect('login.php');
-        } catch (PDOException $exception) {
-            $duplicate = strtolower((string)($exception->errorInfo[2] ?? ''));
-            if ((int)($exception->errorInfo[1] ?? 0) === 1062) {
-                $errors[strpos($duplicate, 'username') !== false ? 'username' : 'email'] =
-                    strpos($duplicate, 'username') !== false
-                        ? 'This username is already taken.'
-                        : 'This email is already registered.';
-            } else {
-                error_log($exception->getMessage());
-                $errors['general'] = 'Your account could not be saved. Please try again.';
-            }
         }
+
+        $messages = [
+            'username' => 'This username is already taken.',
+            'email' => 'This email is already registered.',
+            'general' => 'Your account could not be saved. Please try again.',
+        ];
+        $errors[$result['field']] = $messages[$result['field']];
     }
 }
 

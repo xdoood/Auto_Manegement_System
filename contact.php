@@ -25,14 +25,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (!$errors) {
-        try {
-            db_run('INSERT INTO messages (name, email, message, date) VALUES (?, ?, ?, ?)', [
-                $form['name'], $form['email'], $form['message'], date('Y-m-d H:i:s')
-            ]);
+        if (db_save_contact_message($form)) {
             $sent = true;
             $form = ['name' => '', 'email' => '', 'message' => ''];
-        } catch (PDOException $exception) {
-            error_log($exception->getMessage());
+        } else {
             $errors[] = 'Your message could not be saved. Please try again.';
         }
     }

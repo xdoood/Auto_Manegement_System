@@ -4,32 +4,12 @@
 require '../includes/config.php';
 require_area('stock_ledger');
 
-$repairMessage = '';
-$repairErrors  = [];
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'repair') {
-    require_area('stock_repair');
-    csrf_check();
-
-    $result = with_stock_lock(function () {
-        return reconcile_locked();
-    });
-
-    if ($result['ok']) {
-        $repairMessage = 'Stock is reconciled. '
-                       . (int)$result['applied'] . ' pending movement(s) were applied.';
-    } else {
-        $repairErrors = $result['errors'];
-    }
-}
-
 $movements = get_movements();
 $inventory = get_inventory();
 $users     = get_users();
 
 $usersById = index_by_id($users);
 $totals    = ledger_totals($movements);
-$pending   = pending_movement_count($movements);
 
 // ---- Filter ------------------------------------------------------------
 $itemFilter = $_GET['item'] ?? '';
@@ -74,38 +54,9 @@ require '../includes/header.php';
         <p class="text-soft mb-0">Every change to inventory quantity, newest first.</p>
     </div>
     <div class="d-flex gap-2">
-        <?php if (can('stock_repair')): ?>
-            <form method="post" data-confirm="Apply pending stock movements now?">
-                <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-                <input type="hidden" name="action" value="repair">
-                <button class="btn btn-outline-brand btn-sm">Repair Stock</button>
-            </form>
-        <?php endif; ?>
         <a class="btn btn-outline-brand btn-sm" href="<?= e(url('purchase-orders/index.php')) ?>">Back</a>
     </div>
 </div>
-
-<?php if ($repairMessage !== ''): ?>
-    <div class="alert alert-success"><?= e($repairMessage) ?></div>
-<?php endif; ?>
-
-<?php if ($repairErrors): ?>
-    <div class="alert alert-danger">
-        <strong>Stock repair stopped. Nothing was changed:</strong>
-        <ul class="mb-0">
-            <?php foreach ($repairErrors as $error): ?>
-                <li><?= e($error) ?></li>
-            <?php endforeach; ?>
-        </ul>
-    </div>
-<?php endif; ?>
-
-<?php if ($pending > 0): ?>
-    <div class="alert alert-warning">
-        <?= e($pending) ?> movement(s) are waiting to be applied.
-        The next stock operation applies them automatically.
-    </div>
-<?php endif; ?>
 
 <?php if ($mismatches): ?>
     <div class="alert alert-danger">
@@ -135,7 +86,7 @@ require '../includes/header.php';
         <div class="card card-hover h-100">
             <div class="card-body stat">
                 <span class="stat-label">Pending</span>
-                <span class="stat-value"><?= e($pending) ?></span>
+                <span class="stat-value">0</span>
                 <span class="stat-hint">not yet applied</span>
             </div>
         </div>
@@ -236,13 +187,7 @@ require '../includes/header.php';
                                 <td class="text-soft">
                                     <?= e($usersById[(int)($movement['user_id'] ?? 0)]['name'] ?? 'system') ?>
                                 </td>
-                                <td class="text-end">
-                                    <?php if (!empty($movement['applied'])): ?>
-                                        <span class="pill pill-ok">yes</span>
-                                    <?php else: ?>
-                                        <span class="pill pill-warn">pending</span>
-                                    <?php endif; ?>
-                                </td>
+                                <td class="text-end"><span class="pill pill-ok">yes</span></td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>

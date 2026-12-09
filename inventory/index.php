@@ -4,7 +4,41 @@
 require '../includes/config.php';
 require_area('inventory');
 
-$user  = current_user();
+$user = current_user();
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = post_string('action');
+
+    if ($action === 'archive' || $action === 'restore') {
+        require_area('inventory_edit');
+        if ($action === 'restore') {
+            require_role('owner');
+        }
+        csrf_check();
+
+        $id = post_string('id');
+        $id = ctype_digit($id) ? (int)$id : 0;
+
+        if ($action === 'archive') {
+            $result = db_archive_inventory_item($id, $user);
+            $success = 'Item was archived. Its history is kept.';
+            $failure = 'The item could not be archived.';
+        } else {
+            $result = db_restore_inventory_item($id);
+            $success = 'Item restored. Add stock with an owner adjustment if needed.';
+            $failure = 'The item could not be restored.';
+        }
+
+        if ($result['ok']) {
+            set_flash($success);
+        } else {
+            set_flash($result['error'] ?? $failure, 'warning');
+        }
+
+        redirect('inventory/index.php');
+    }
+}
+
 $items = get_inventory();
 
 $search = $_GET['q'] ?? '';
@@ -195,8 +229,9 @@ require '../includes/header.php';
                                 <td class="text-end text-nowrap">
                                     <?php if ($isArchived): ?>
                                         <?php if ($user['role'] === 'owner'): ?>
-                                            <form method="post" action="<?= e(url('inventory/restore.php')) ?>"
+                                            <form method="post" action="<?= e(url('inventory/index.php')) ?>"
                                                   class="d-inline" data-confirm="Restore this item to the active catalogue?">
+                                                <input type="hidden" name="action" value="restore">
                                                 <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                                                 <input type="hidden" name="id" value="<?= e($item['id']) ?>">
                                                 <button class="btn btn-outline-brand btn-sm">Restore</button>
@@ -208,8 +243,9 @@ require '../includes/header.php';
                                         <a class="btn btn-outline-brand btn-sm"
                                            href="<?= e(url('inventory/edit.php?id=' . (int)$item['id'])) ?>">Edit</a>
 
-                                        <form method="post" action="<?= e(url('inventory/archive.php')) ?>"
+                                        <form method="post" action="<?= e(url('inventory/index.php')) ?>"
                                               class="d-inline" data-confirm="Archive this item? Remaining stock is written off and the item is hidden from the active catalogue.">
+                                            <input type="hidden" name="action" value="archive">
                                             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                                             <input type="hidden" name="id" value="<?= e($item['id']) ?>">
                                             <button class="btn btn-outline-danger btn-sm">Archive</button>

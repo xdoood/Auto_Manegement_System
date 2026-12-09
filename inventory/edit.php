@@ -53,59 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     ];
 
     if (!$errors) {
-        $original = post_string('original_quantity');
-
-        $pdo = db();
-        $pdo->beginTransaction();
-        try {
-            $fresh = db_one('SELECT * FROM inventory WHERE id = ? FOR UPDATE', [$id]);
-
-            if (!$fresh) {
-                throw new RuntimeException('This item no longer exists.');
-            }
-
-            if (($fresh['status'] ?? 'active') === 'archived') {
-                throw new RuntimeException('Archived items cannot be edited.');
-            }
-
-            $currentQuantity = (int)$fresh['quantity'];
-
-            // Managers keep the stock count unchanged; they request a change.
-            if ($isManager && (int)$clean['quantity'] !== $currentQuantity) {
-                throw new RuntimeException('Managers cannot change stock directly. Submit an approval request instead.');
-            }
-
-            // Owners may change stock, but only from the quantity they saw.
-            if (!$isManager) {
-                if (!ctype_digit($original) || (int)$original !== $currentQuantity) {
-                    throw new RuntimeException('Stock changed while the form was open. Reload the item and try again.');
-                }
-
-                $delta = (int)$clean['quantity'] - $currentQuantity;
-
-                if ($delta !== 0) {
-                    $key = 'adjust:inventory:' . $id . ':' . date('YmdHis');
-                    db_run('INSERT INTO stock_movements (`key`, type, item_id, item_name, quantity, quantity_before, quantity_after, reference_type, reference_id, user_id, `date`, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-                        $key, 'adjustment', $id, $fresh['name'], $delta, $currentQuantity,
-                        $currentQuantity + $delta, 'inventory_item', $id, (int)$user['id'], date('Y-m-d'),
-                        date('Y-m-d H:i:s'), 'Manual stock correction'
-                    ]);
-                    db_run('UPDATE inventory SET quantity = ? WHERE id = ?', [$currentQuantity + $delta, $id]);
-                }
-            }
-
-            $sql = 'UPDATE inventory SET name = ?, description = ?, unit_price = ?, min_stock = ? WHERE id = ?';
-            $params = [$clean['name'], $clean['description'], $clean['unit_price'], $clean['min_stock'], $id];
-            db_run($sql,$params);
-
-            $pdo->commit();
-            $result = ['ok' => true, 'error' => ''];
-        } catch (Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            $result = ['ok' => false, 'error' => $e->getMessage()];
-        }
+        $result = db_edit_inventory_item($id, $clean, post_string('original_quantity'), $isManager, (int)$user['id']);
 
         if ($result['ok']) {
             set_flash('Item "' . $clean['name'] . '" has been updated.');

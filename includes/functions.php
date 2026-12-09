@@ -32,190 +32,6 @@ function hide_php_errors()
 }
 hide_php_errors();
 
-// ---- JSON storage helpers (temporary "database") -----------------------
-
-// Stop the request when a data file cannot be read correctly.
-// We must never continue with an empty array, because that would look
-// like "the database is empty" and could silently overwrite real data.
-function json_storage_fail($message)
-{
-    error_log($message);
-    http_response_code(500);
-    exit('Storage error. The data file could not be read. Please contact the administrator.');
-}
-
-// Read a JSON file and return it as an array.
-// A missing file is normal (nothing saved yet) and returns [].
-function read_json($file)
-{
-    $path = DATA_PATH . '/' . $file;
-
-    if (!file_exists($path)) {
-        return [];
-    }
-
-    // Shared lock: other readers may read, writers must wait.
-    $handle = @fopen($path, 'r');
-    if ($handle === false) {
-        json_storage_fail('read_json: could not open ' . $path);
-    }
-
-    flock($handle, LOCK_SH);
-
-    $content = '';
-    while (!feof($handle)) {
-        $chunk = fread($handle, 8192);
-        if ($chunk === false) {
-            flock($handle, LOCK_UN);
-            fclose($handle);
-            json_storage_fail('read_json: read error in ' . $path);
-        }
-        $content .= $chunk;
-    }
-
-    flock($handle, LOCK_UN);
-    fclose($handle);
-
-    $data = json_decode($content, true);
-
-    if (json_last_error() !== JSON_ERROR_NONE) {
-        json_storage_fail('read_json: invalid JSON in ' . $path . ' - ' . json_last_error_msg());
-    }
-
-    if (!is_array($data)) {
-        json_storage_fail('read_json: JSON root is not an array in ' . $path);
-    }
-
-    return $data;
-}
-
-// Write an array back to a JSON file.
-// Returns true on success, false on failure.
-function write_json($file, $data)
-{
-    $path = DATA_PATH . '/' . $file;
-
-    $json = json_encode($data, JSON_PRETTY_PRINT);
-    if ($json === false) {
-        error_log('write_json: could not encode data for ' . $path . ' - ' . json_last_error_msg());
-        return false;
-    }
-
-    // Exclusive lock: no other read/write happens while we write.
-    $result = @file_put_contents($path, $json, LOCK_EX);
-
-    if ($result === false) {
-        error_log('write_json: could not write ' . $path);
-        return false;
-    }
-
-    return true;
-}
-
-// Read-modify-write one JSON file while holding a single exclusive lock.
-//
-// $file      - file name inside data/
-// $modifier  - function that receives the current records by reference and
-//              returns true when the file should be saved, false to cancel.
-//
-// Returns ['ok' => bool, 'error' => string|null].
-// The lock is held from read to write, so two requests cannot overwrite
-// each other's changes or allocate the same id.
-function update_json($file, $modifier)
-{
-    $path = DATA_PATH . '/' . $file;
-
-    // 'c+' creates the file if missing, and lets us read and write.
-    $handle = @fopen($path, 'c+');
-    if ($handle === false) {
-        error_log('update_json: could not open ' . $path);
-        return ['ok' => false, 'error' => 'storage'];
-    }
-
-    if (!flock($handle, LOCK_EX)) {
-        fclose($handle);
-        error_log('update_json: could not lock ' . $path);
-        return ['ok' => false, 'error' => 'storage'];
-    }
-
-    // ---- read (inside the lock) ---------------------------------------
-    $content = '';
-    while (!feof($handle)) {
-        $chunk = fread($handle, 8192);
-        if ($chunk === false) {
-            flock($handle, LOCK_UN);
-            fclose($handle);
-            error_log('update_json: read error in ' . $path);
-            return ['ok' => false, 'error' => 'storage'];
-        }
-        $content .= $chunk;
-    }
-
-    // An empty file is only valid when the file is new (size 0).
-    $records = [];
-    if (trim($content) !== '') {
-        $decoded = json_decode($content, true);
-
-        if (json_last_error() !== JSON_ERROR_NONE || !is_array($decoded)) {
-            // Never treat corrupt data as an empty database.
-            flock($handle, LOCK_UN);
-            fclose($handle);
-            error_log('update_json: invalid JSON in ' . $path . ' - ' . json_last_error_msg());
-            return ['ok' => false, 'error' => 'storage'];
-        }
-
-        $records = $decoded;
-    }
-
-    // ---- modify (inside the lock) -------------------------------------
-    $result = $modifier($records);
-    if ($result !== true) {
-        // Cancelled by the modifier. Nothing is written.
-        flock($handle, LOCK_UN);
-        fclose($handle);
-        return ['ok' => true, 'error' => null];
-    }
-
-    // ---- write (inside the lock) --------------------------------------
-    $json = json_encode($records, JSON_PRETTY_PRINT);
-    if ($json === false) {
-        flock($handle, LOCK_UN);
-        fclose($handle);
-        error_log('update_json: could not encode ' . $path);
-        return ['ok' => false, 'error' => 'storage'];
-    }
-
-    if (!rewind($handle)) {
-        flock($handle, LOCK_UN);
-        fclose($handle);
-        error_log('update_json: could not rewind ' . $path);
-        return ['ok' => false, 'error' => 'storage'];
-    }
-
-    // Cut the old content, otherwise leftovers stay after the new JSON.
-    if (!ftruncate($handle, 0)) {
-        flock($handle, LOCK_UN);
-        fclose($handle);
-        error_log('update_json: could not truncate ' . $path);
-        return ['ok' => false, 'error' => 'storage'];
-    }
-
-    $written = fwrite($handle, $json);
-    if ($written === false || $written !== strlen($json)) {
-        flock($handle, LOCK_UN);
-        fclose($handle);
-        error_log('update_json: short write in ' . $path);
-        return ['ok' => false, 'error' => 'storage'];
-    }
-
-    fflush($handle);
-
-    flock($handle, LOCK_UN);
-    fclose($handle);
-
-    return ['ok' => true, 'error' => null];
-}
-
 // ---- CSRF token -------------------------------------------------------
 function csrf_token()
 {
@@ -263,19 +79,6 @@ function find_by_id($records, $id)
     return null;
 }
 
-// Next free numeric id for a list of records (1 when the list is empty).
-function next_id($records)
-{
-    $max = 0;
-    foreach ($records as $record) {
-        $id = (int)($record['id'] ?? 0);
-        if ($id > $max) {
-            $max = $id;
-        }
-    }
-    return $max + 1;
-}
-
 // ---- Roles -------------------------------------------------------------
 // All roles in the system. Used for validation and for display labels.
 function all_roles()
@@ -313,16 +116,6 @@ function count_where($records, $field, $value)
         if (($record[$field] ?? null) === $value) {
             $total++;
         }
-    }
-    return $total;
-}
-
-// Sum one numeric field over a list of records.
-function sum_field($records, $field)
-{
-    $total = 0;
-    foreach ($records as $record) {
-        $total += (float)($record[$field] ?? 0);
     }
     return $total;
 }
@@ -446,18 +239,6 @@ function job_statuses()
     return ['Open', 'Assigned', 'In Progress', 'Waiting for Engineer Review', 'Approved', 'Completed'];
 }
 
-// Statuses a purchase requisition (PR) can have.
-function requisition_statuses()
-{
-    return ['Pending', 'Approved', 'Rejected', 'Converted', 'Cancelled'];
-}
-
-// Statuses a purchase order (PO) can have.
-function po_statuses()
-{
-    return ['Pending', 'Partially Issued', 'Issued', 'Cancelled'];
-}
-
 // The only approval request type in this phase.
 function approval_types()
 {
@@ -466,7 +247,7 @@ function approval_types()
 
 // Check the plain fields of the job order form.
 // Returns [$clean, $errors]. The customer, car and technician records are
-// looked up by the page, because that needs the data files.
+// looked up separately.
 function validate_job_order($input)
 {
     $clean = [
@@ -610,355 +391,12 @@ function validate_item($input)
         $errors['min_stock'] = 'Minimum stock must be a whole number (0 or more).';
     }
 
-    // Convert to the types stored in the JSON file.
+    // Convert numeric fields before saving.
     $item['quantity']   = (int)$item['quantity'];
     $item['unit_price'] = round((float)$item['unit_price'], 2);
     $item['min_stock']  = (int)$item['min_stock'];
 
     return [$item, $errors];
-}
-
-// ---- Legacy JSON stock code retained only as disabled compatibility text.
-if (false) {
-// Every operation that changes inventory.quantity uses the same lock file.
-// The lock is always taken BEFORE any update_json() file lock, so there is
-// only one lock order in the whole application.
-
-function legacy_with_stock_lock(callable $work)
-{
-    $handle = @fopen(DATA_PATH . '/.stock.lock', 'c+');
-
-    if ($handle === false) {
-        return ['ok' => false, 'errors' => ['The stock lock file could not be opened.'], 'applied' => 0];
-    }
-
-    if (!flock($handle, LOCK_EX)) {
-        fclose($handle);
-        return ['ok' => false, 'errors' => ['The stock lock could not be acquired.'], 'applied' => 0];
-    }
-
-    $result = $work();
-
-    flock($handle, LOCK_UN);
-    fclose($handle);
-
-    if (!is_array($result)) {
-        return ['ok' => false, 'errors' => ['The stock operation returned no result.'], 'applied' => 0];
-    }
-
-    return $result;
-}
-
-// Apply every movement that was written but not yet applied.
-// Fails closed: if any movement is invalid, nothing is written at all.
-// MUST be called while the stock lock is held.
-function legacy_reconcile_locked()
-{
-    $movements = get_movements();
-    $inventory = get_inventory();
-
-    $itemsById = index_by_id($inventory);
-
-    $quantity = [];
-    $lastId   = [];
-    foreach ($inventory as $item) {
-        $id = (int)($item['id'] ?? 0);
-        $quantity[$id] = (int)($item['quantity'] ?? 0);
-        $lastId[$id]   = (int)($item['last_movement_id'] ?? 0);
-    }
-
-    // Pending movements, oldest id first.
-    $pending = [];
-    foreach ($movements as $index => $movement) {
-        if (empty($movement['applied'])) {
-            $pending[] = $index;
-        }
-    }
-    usort($pending, function ($a, $b) use ($movements) {
-        return (int)$movements[$a]['id'] <=> (int)$movements[$b]['id'];
-    });
-
-    // ---- Validation pass (no writes) ----------------------------------
-    $errors = [];
-    $simQuantity = $quantity;
-    $simLast     = $lastId;
-
-    foreach ($pending as $index) {
-        $movement   = $movements[$index];
-        $movementId = (int)($movement['id'] ?? 0);
-        $itemId     = (int)($movement['item_id'] ?? 0);
-
-        if (!isset($itemsById[$itemId])) {
-            $errors[] = 'Movement #' . $movementId . ' points at item #' . $itemId . ', which does not exist.';
-            continue;
-        }
-
-        if (($itemsById[$itemId]['status'] ?? 'active') === 'archived') {
-            $errors[] = 'Movement #' . $movementId . ' points at archived item #' . $itemId . '.';
-            continue;
-        }
-
-        // Already included in the stored quantity: only the flag is missing.
-        if ($movementId <= $simLast[$itemId]) {
-            continue;
-        }
-
-        $simQuantity[$itemId] += (int)($movement['quantity'] ?? 0);
-
-        if ($simQuantity[$itemId] < 0) {
-            $errors[] = 'Movement #' . $movementId . ' would take item #' . $itemId
-                      . ' below zero (' . $simQuantity[$itemId] . ').';
-            continue;
-        }
-
-        $simLast[$itemId] = $movementId;
-    }
-
-    if ($errors) {
-        return ['ok' => false, 'errors' => $errors, 'applied' => 0];
-    }
-
-    // ---- Apply pass ---------------------------------------------------
-    $applied          = 0;
-    $inventoryChanged = false;
-    $ledgerChanged    = false;
-
-    foreach ($pending as $index) {
-        $movement   = $movements[$index];
-        $movementId = (int)($movement['id'] ?? 0);
-        $itemId     = (int)($movement['item_id'] ?? 0);
-
-        // The stored quantity already contains this movement.
-        if ($movementId <= $lastId[$itemId]) {
-            $movements[$index]['applied'] = true;
-            $ledgerChanged = true;
-            continue;
-        }
-
-        $before = $quantity[$itemId];
-        $after  = $before + (int)($movement['quantity'] ?? 0);
-
-        $quantity[$itemId] = $after;
-        $lastId[$itemId]   = $movementId;
-
-        $movements[$index]['quantity_before'] = $before;
-        $movements[$index]['quantity_after']  = $after;
-        $movements[$index]['applied']         = true;
-
-        $inventoryChanged = true;
-        $ledgerChanged    = true;
-        $applied++;
-    }
-
-    if ($inventoryChanged) {
-        foreach ($inventory as $index => $item) {
-            $id = (int)($item['id'] ?? 0);
-            $inventory[$index]['quantity']         = $quantity[$id];
-            $inventory[$index]['last_movement_id'] = $lastId[$id];
-        }
-
-        if (!write_json('inventory.json', $inventory)) {
-            // Flags stay unapplied; the next reconcile tries again.
-            return ['ok' => false, 'errors' => ['The inventory file could not be written.'], 'applied' => 0];
-        }
-    }
-
-    if ($ledgerChanged && !write_json('stock_movements.json', $movements)) {
-        return ['ok' => false, 'errors' => ['The stock ledger could not be written.'], 'applied' => 0];
-    }
-
-    return ['ok' => true, 'errors' => [], 'applied' => $applied];
-}
-
-// Write new movements, then change the inventory and mark them applied.
-// MUST be called while the stock lock is held.
-function legacy_apply_stock_changes_locked($changes)
-{
-    $reconcile = reconcile_locked();
-    if (!$reconcile['ok']) {
-        return $reconcile;
-    }
-
-    $inventory = get_inventory();
-    $ledger    = get_movements();
-
-    $itemsById = index_by_id($inventory);
-
-    $knownKeys = [];
-    foreach ($ledger as $movement) {
-        $knownKeys[(string)($movement['key'] ?? '')] = true;
-    }
-
-    $quantity = [];
-    $lastId   = [];
-    foreach ($inventory as $item) {
-        $id = (int)($item['id'] ?? 0);
-        $quantity[$id] = (int)($item['quantity'] ?? 0);
-        $lastId[$id]   = (int)($item['last_movement_id'] ?? 0);
-    }
-
-    $errors   = [];
-    $newRows  = [];
-    $usedKeys = [];
-    $nextId   = next_id($ledger);
-
-    foreach ($changes as $change) {
-        $itemId = (int)($change['item_id'] ?? 0);
-        $type   = (string)($change['type'] ?? '');
-        $delta  = (int)($change['quantity'] ?? 0);
-        $key    = (string)($change['key'] ?? '');
-
-        if (!in_array($type, ['opening', 'issue', 'adjustment', 'write_off'], true)) {
-            $errors[] = 'Unknown stock movement type.';
-            continue;
-        }
-
-        if (!isset($itemsById[$itemId])) {
-            $errors[] = 'Stock item #' . $itemId . ' no longer exists.';
-            continue;
-        }
-
-        if (($itemsById[$itemId]['status'] ?? 'active') === 'archived') {
-            $errors[] = 'Stock item "' . $itemsById[$itemId]['name'] . '" is archived.';
-            continue;
-        }
-
-        $movementId = $nextId;
-
-        if ($key === '') {
-            $key = $type . ':' . $itemId . ':' . $movementId;
-        }
-
-        if (isset($knownKeys[$key]) || isset($usedKeys[$key])) {
-            $errors[] = 'Duplicate stock movement key "' . $key . '".';
-            continue;
-        }
-
-        $before = $quantity[$itemId];
-        $after  = $before + $delta;
-
-        if ($after < 0) {
-            $errors[] = 'Item "' . $itemsById[$itemId]['name'] . '" would go below zero.';
-            continue;
-        }
-
-        $row = [
-            'id'              => $movementId,
-            'key'             => $key,
-            'type'            => $type,
-            'item_id'         => $itemId,
-            'item_name'       => $itemsById[$itemId]['name'],
-            'quantity'        => $delta,
-            'quantity_before' => $before,
-            'quantity_after'  => $after,
-            'reference_type'  => (string)($change['reference_type'] ?? ''),
-            'reference_id'    => (int)($change['reference_id'] ?? 0),
-            'user_id'         => isset($change['user_id']) ? (int)$change['user_id'] : null,
-            'date'            => date('Y-m-d'),
-            'created_at'      => date('Y-m-d H:i:s'),
-            'applied'         => false,
-            'note'            => (string)($change['note'] ?? ''),
-        ];
-
-        // Optional links kept on the movement for history pages.
-        foreach (['requisition_id', 'purchase_order_id', 'job_order_id', 'report_id', 'issue_id', 'approval_id'] as $field) {
-            if (array_key_exists($field, $change)) {
-                $row[$field] = (int)$change[$field];
-            }
-        }
-
-        $quantity[$itemId] = $after;
-        $lastId[$itemId]   = $movementId;
-        $usedKeys[$key]    = true;
-        $newRows[]         = $row;
-        $nextId++;
-    }
-
-    if ($errors) {
-        return ['ok' => false, 'errors' => $errors, 'movement_ids' => []];
-    }
-
-    if (!$newRows) {
-        return ['ok' => true, 'errors' => [], 'movement_ids' => []];
-    }
-
-    // 1. Ledger rows first, marked as not applied.
-    $ledgerWithNew = array_merge($ledger, $newRows);
-
-    if (!write_json('stock_movements.json', $ledgerWithNew)) {
-        return ['ok' => false, 'errors' => ['The stock ledger could not be written.'], 'movement_ids' => []];
-    }
-
-    // 2. New quantities and high-water marks in one inventory write.
-    foreach ($inventory as $index => $item) {
-        $id = (int)($item['id'] ?? 0);
-        $inventory[$index]['quantity']         = $quantity[$id];
-        $inventory[$index]['last_movement_id'] = $lastId[$id];
-    }
-
-    if (!write_json('inventory.json', $inventory)) {
-        return ['ok' => false, 'errors' => ['The inventory file could not be written; the movements stay pending.'], 'movement_ids' => []];
-    }
-
-    // 3. Mark the new rows as applied (only after the quantity is stored).
-    $newIds = [];
-    foreach ($newRows as $row) {
-        $newIds[(int)$row['id']] = true;
-    }
-
-    $movementIds = [];
-    foreach ($ledgerWithNew as $index => $movement) {
-        $id = (int)($movement['id'] ?? 0);
-        if (isset($newIds[$id])) {
-            $ledgerWithNew[$index]['applied'] = true;
-            $movementIds[] = $id;
-        }
-    }
-
-    write_json('stock_movements.json', $ledgerWithNew);
-
-    return ['ok' => true, 'errors' => [], 'movement_ids' => $movementIds];
-}
-
-// Convenience wrapper that takes the lock for a single stock change.
-function legacy_apply_stock_changes($changes)
-{
-    return with_stock_lock(function () use ($changes) {
-        return apply_stock_changes_locked($changes);
-    });
-}
-}
-
-// Purchase-order callers retain their existing callback contract, while the
-// SQL stock implementation in db.php owns the actual transaction.
-function with_stock_lock(callable $work)
-{
-    $pdo = db();
-    $started = !$pdo->inTransaction();
-    if ($started) {
-        $pdo->beginTransaction();
-    }
-
-    try {
-        $result = $work();
-        if (!is_array($result)) {
-            throw new RuntimeException('The stock operation returned no result.');
-        }
-        if ($started) {
-            $pdo->commit();
-        }
-        return $result;
-    } catch (Throwable $e) {
-        if ($started && $pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        return ['ok' => false, 'errors' => [$e->getMessage()], 'applied' => 0];
-    }
-}
-
-function reconcile_locked()
-{
-    return ['ok' => true, 'errors' => [], 'applied' => 0];
 }
 
 // How many units of one item were actually issued for a PR.
@@ -967,7 +405,7 @@ function issued_for_requisition($movements, $requisitionId, $itemId = null)
     $total = 0;
 
     foreach ($movements as $movement) {
-        if (($movement['type'] ?? '') !== 'issue' || empty($movement['applied'])) {
+        if (($movement['type'] ?? '') !== 'issue') {
             continue;
         }
         if ((int)($movement['requisition_id'] ?? 0) !== (int)$requisitionId) {
@@ -989,7 +427,7 @@ function issued_for_purchase_order($movements, $purchaseOrderId, $itemId = null)
     $total = 0;
 
     foreach ($movements as $movement) {
-        if (($movement['type'] ?? '') !== 'issue' || empty($movement['applied'])) {
+        if (($movement['type'] ?? '') !== 'issue') {
             continue;
         }
         if ((int)($movement['purchase_order_id'] ?? 0) !== (int)$purchaseOrderId) {
@@ -1006,7 +444,6 @@ function issued_for_purchase_order($movements, $purchaseOrderId, $itemId = null)
 }
 
 // Work out a purchase order's status from its issued quantities.
-// Used by order-issue.php and the Re-sync action so both agree exactly.
 function purchase_order_status_from_ledger($order, $movements, $purchaseOrderId)
 {
     $complete = true;
@@ -1109,34 +546,17 @@ function purchase_orders_for_requisition($purchaseOrders, $requisitionId)
     return $matches;
 }
 
-// Total ledgered quantity per item (only movements that are applied).
+// Total ledgered quantity per item.
 function ledger_totals($movements)
 {
     $totals = [];
 
     foreach ($movements as $movement) {
-        if (empty($movement['applied'])) {
-            continue;
-        }
         $itemId = (int)($movement['item_id'] ?? 0);
         $totals[$itemId] = ($totals[$itemId] ?? 0) + (int)($movement['quantity'] ?? 0);
     }
 
     return $totals;
-}
-
-// How many movements are still waiting to be applied.
-function pending_movement_count($movements)
-{
-    $total = 0;
-
-    foreach ($movements as $movement) {
-        if (empty($movement['applied'])) {
-            $total++;
-        }
-    }
-
-    return $total;
 }
 
 // Human readable approval type.

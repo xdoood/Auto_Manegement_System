@@ -35,13 +35,6 @@ function require_role($roles)
     }
 }
 
-// Is the logged-in user one of these roles? (for showing/hiding links)
-function has_role($roles)
-{
-    $user = current_user();
-    return $user && in_array($user['role'], (array)$roles, true);
-}
-
 // ---- Permission areas --------------------------------------------------
 // One place that decides which role may use which part of the system.
 // Add a new area here when a module is added, then guard the page with
@@ -63,7 +56,6 @@ function area_roles()
         'approvals_view'  => ['owner', 'manager'],
         'approvals_request' => ['manager'],
         'stock_ledger'    => ['owner', 'manager'],
-        'stock_repair'    => ['owner'],
         'reports'         => ['owner', 'manager', 'engineer', 'technical'],
         'reports_write'   => ['technical'],
         'my_cars'         => ['customer'],
@@ -71,48 +63,6 @@ function area_roles()
         'service_history'       => ['owner', 'manager', 'engineer'],
         'service_interval_edit' => ['owner', 'manager', 'engineer'],
     ];
-}
-
-// Human readable name for an area (used in menus and the dashboard).
-function area_label($area)
-{
-    $labels = [
-        'users'           => 'User Management',
-        'financials'      => 'Financial Reports',
-        'approvals'       => 'Owner Approvals',
-        'operations'      => 'Workshop Operations',
-        'inventory'       => 'Inventory',
-        'inventory_edit'  => 'Inventory Changes',
-        'job_orders'      => 'Job Orders',
-        'job_orders_manage' => 'Job Order Control',
-        'purchase_orders' => 'Purchase Orders',
-        'requisition_approve' => 'Requisition Approval',
-        'approvals_view'  => 'Approval Requests',
-        'approvals_request' => 'Approval Requests',
-        'stock_ledger'    => 'Stock Ledger',
-        'stock_repair'    => 'Stock Repair',
-        'reports'         => 'Technical Reports',
-        'reports_write'   => 'Technical Report Writing',
-        'my_cars'         => 'My Cars',
-        'service_history'       => 'Vehicles',
-        'service_interval_edit' => 'Service Interval',
-    ];
-
-    return $labels[$area] ?? ucfirst((string)$area);
-}
-
-// Every area this role may use.
-function role_areas($role)
-{
-    $allowed = [];
-
-    foreach (area_roles() as $area => $roles) {
-        if (in_array($role, $roles, true)) {
-            $allowed[] = $area;
-        }
-    }
-
-    return $allowed;
 }
 
 // May the logged-in user use this area?
