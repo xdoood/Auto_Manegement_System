@@ -49,18 +49,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $hash = password_hash($new, PASSWORD_DEFAULT);
 
-            // Update only the password field, inside the lock.
-            $result = update_json('users.json', function (&$records) use ($user, $hash) {
-                foreach ($records as $index => $record) {
-                    if ((int)$record['id'] === (int)$user['id']) {
-                        $records[$index]['password'] = $hash;
-                        return true;
-                    }
-                }
-                return false;
-            });
+            $result = db_run('UPDATE users SET password = ? WHERE id = ?', [$hash, (int)$user['id']]);
 
-            if ($result['ok']) {
+            if ($result->rowCount() > 0) {
                 set_flash('Your password has been changed.');
                 redirect('profile/index.php');
             }
@@ -91,35 +82,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if (!$errors) {
-            $saved       = false;
             $emailTaken  = false;
+            $emailTaken = db_one('SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id <> ?',
+                [$form['email'], (int)$user['id']]);
 
-            $result = update_json('users.json', function (&$records) use ($user, $form, &$saved, &$emailTaken) {
-                foreach ($records as $record) {
-                    if ((int)$record['id'] !== (int)$user['id']
-                        && strtolower($record['email'] ?? '') === strtolower($form['email'])) {
-                        $emailTaken = true;
-                    }
-                }
+            if (!$emailTaken) {
+                $result = db_run('UPDATE users SET name = ?, email = ?, phone = ? WHERE id = ?',
+                    [$form['name'], $form['email'], $form['phone'], (int)$user['id']]);
+            }
 
-                if ($emailTaken) {
-                    return false;
-                }
-
-                foreach ($records as $index => $record) {
-                    if ((int)$record['id'] === (int)$user['id']) {
-                        $records[$index]['name']  = $form['name'];
-                        $records[$index]['email'] = $form['email'];
-                        $records[$index]['phone'] = $form['phone'];
-                        $saved = true;
-                        return true;
-                    }
-                }
-
-                return false;
-            });
-
-            if ($result['ok'] && $saved) {
+            if (!$emailTaken && $result->rowCount() > 0) {
                 // Keep the session copy in step with the file.
                 $_SESSION['user']['name']  = $form['name'];
                 $_SESSION['user']['email'] = $form['email'];
@@ -128,10 +100,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 redirect('profile/index.php');
             }
 
-            if (!$result['ok']) {
-                $errors['details'] = 'Your profile could not be saved. Please try again.';
-            } elseif ($emailTaken) {
+            if ($emailTaken) {
                 $errors['details'] = 'That email is already used by another account.';
+            } elseif (!isset($result) || $result->rowCount() < 1) {
+                $errors['details'] = 'Your profile could not be saved. Please try again.';
             }
         }
     }

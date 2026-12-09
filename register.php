@@ -88,61 +88,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors['confirm_password'] = 'Passwords do not match.';
     }
 
-    // ---- Save (single locked read-modify-write) -------------------------
-    // The duplicate checks, the new id and the append all happen inside
-    // update_json(), so two people registering at the same time cannot
-    // overwrite each other or receive the same id.
     if (!$errors) {
         $passwordHash = password_hash($password, PASSWORD_DEFAULT);
 
-        $result = update_json('users.json', function (&$users) use ($form, $passwordHash, &$errors) {
-            $takenUsername = false;
-            $takenEmail    = false;
-
-            foreach ($users as $u) {
-                if (strtolower($u['username'] ?? '') === strtolower($form['username'])) {
-                    $takenUsername = true;
-                }
-                if (strtolower($u['email'] ?? '') === strtolower($form['email'])) {
-                    $takenEmail = true;
-                }
-            }
-
-            if ($takenUsername) {
-                $errors['username'] = 'This username is already taken.';
-            }
-            if ($takenEmail) {
-                $errors['email'] = 'This email is already registered.';
-            }
-
-            // Return false to cancel the write and keep the file unchanged.
-            if ($takenUsername || $takenEmail) {
-                return false;
-            }
-
-            $users[] = [
-                'id'       => next_id($users),
-                'username' => $form['username'],
-                'name'     => $form['name'],
-                'email'    => $form['email'],
-                'phone'    => $form['phone'],
-                'age'      => (int)$form['age'],
-                'gender'   => $form['gender'],
-                'password' => $passwordHash,
-                'role'     => 'customer',   // public registration always creates customers
-                'status'   => 'active',
-            ];
-
-            return true;
-        });
-
-        if ($result['ok'] && !$errors) {
+        try {
+            db_run('INSERT INTO users (username, name, email, phone, age, gender, password, role, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+                $form['username'], $form['name'], $form['email'], $form['phone'], (int)$form['age'],
+                $form['gender'], $passwordHash, 'customer', 'active'
+            ]);
             set_flash('Your account has been created. You can log in now.');
             redirect('login.php');
-        }
-
-        if (!$result['ok']) {
-            $errors['general'] = 'Your account could not be saved. Please try again.';
+        } catch (PDOException $exception) {
+            $duplicate = strtolower((string)($exception->errorInfo[2] ?? ''));
+            if ((int)($exception->errorInfo[1] ?? 0) === 1062) {
+                $errors[strpos($duplicate, 'username') !== false ? 'username' : 'email'] =
+                    strpos($duplicate, 'username') !== false
+                        ? 'This username is already taken.'
+                        : 'This email is already registered.';
+            } else {
+                error_log($exception->getMessage());
+                $errors['general'] = 'Your account could not be saved. Please try again.';
+            }
         }
     }
 }

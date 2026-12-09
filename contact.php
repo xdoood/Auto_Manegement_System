@@ -25,27 +25,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (!$errors) {
-        // No email sending is configured yet, so the message is saved to a file
-        // instead of being lost. Wrapped in update_json so concurrent
-        // submissions cannot overwrite each other.
-        $saved = false;
-
-        $result = update_json('messages.json', function (&$messages) use ($form, &$saved) {
-            $messages[] = [
-                'id'      => next_id($messages),
-                'name'    => $form['name'],
-                'email'   => $form['email'],
-                'message' => $form['message'],
-                'date'    => date('Y-m-d H:i:s'),
-            ];
-            $saved = true;
-            return true;
-        });
-
-        if ($result['ok'] && $saved) {
+        try {
+            db_run('INSERT INTO messages (name, email, message, date) VALUES (?, ?, ?, ?)', [
+                $form['name'], $form['email'], $form['message'], date('Y-m-d H:i:s')
+            ]);
             $sent = true;
             $form = ['name' => '', 'email' => '', 'message' => ''];
-        } else {
+        } catch (PDOException $exception) {
+            error_log($exception->getMessage());
             $errors[] = 'Your message could not be saved. Please try again.';
         }
     }

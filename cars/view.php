@@ -64,24 +64,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($formError === '') {
-        $saved = false;
+        $result = db_run('UPDATE cars SET service_interval_months = ? WHERE id = ?', [$newInterval, $id]);
 
-        $result = update_json('cars.json', function (&$rows) use ($id, $newInterval, &$saved) {
-            foreach ($rows as $index => $row) {
-                if ((int)($row['id'] ?? 0) !== $id) {
-                    continue;
-                }
-
-                $rows[$index]['service_interval_months'] = $newInterval;
-                $saved = true;
-                return true;
-            }
-
-            // The vehicle disappeared while the form was open. Write nothing.
-            return false;
-        });
-
-        if ($result['ok'] && $saved) {
+        if ($result->rowCount() > 0 || db_one('SELECT id FROM cars WHERE id = ?', [$id])) {
             set_flash('The service interval for this vehicle is now every '
                 . $newInterval . ' months.');
             redirect('cars/view.php?id=' . $id);
