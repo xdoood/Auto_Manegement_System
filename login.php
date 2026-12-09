@@ -25,7 +25,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (!$errors) {
-        $users = read_json('users.json');
+        $users = get_users();
         $found = null;
 
         foreach ($users as $u) {

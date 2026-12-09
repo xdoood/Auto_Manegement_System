@@ -9,7 +9,7 @@ $user = current_user();
 $id = $_POST['id'] ?? $_GET['id'] ?? '';
 $id = is_string($id) && ctype_digit($id) ? (int)$id : 0;
 
-$order = find_by_id(read_json('job_orders.json'), $id);
+$order = find_by_id(get_job_orders(), $id);
 
 if (!$order) {
     http_response_code(404);
@@ -23,7 +23,7 @@ if (($order['status'] ?? '') !== 'Waiting for Engineer Review') {
 }
 
 $report = null;
-foreach (read_json('reports.json') as $row) {
+foreach (get_reports() as $row) {
     if ((int)($row['job_order_id'] ?? 0) === $id) {
         $report = $row;
     }
@@ -121,8 +121,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$usersById  = index_by_id(read_json('users.json'));
-$carsById   = index_by_id(read_json('cars.json'));
+$usersById  = index_by_id(get_users());
+$carsById   = index_by_id(get_cars());
 
 $customer   = $usersById[(int)($order['customer_id'] ?? 0)] ?? null;
 $car        = $carsById[(int)($order['car_id'] ?? 0)] ?? null;

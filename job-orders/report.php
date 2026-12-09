@@ -9,7 +9,7 @@ $user = current_user();
 $id = $_POST['id'] ?? $_GET['id'] ?? '';
 $id = is_string($id) && ctype_digit($id) ? (int)$id : 0;
 
-$order = find_by_id(read_json('job_orders.json'), $id);
+$order = find_by_id(get_job_orders(), $id);
 
 // A missing job order and somebody else's job order look the same on purpose.
 if (!$order || (int)($order['technician_id'] ?? 0) !== (int)$user['id']) {
@@ -57,7 +57,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'start') 
 
 // ---- Load the report that already exists, if any -----------------------
 $existing = null;
-foreach (read_json('reports.json') as $row) {
+foreach (get_reports() as $row) {
     if ((int)($row['job_order_id'] ?? 0) === $id) {
         $existing = $row;
     }
@@ -77,7 +77,7 @@ if (
     redirect('job-orders/view.php?id=' . $id);
 }
 
-$inventory       = read_json('inventory.json');
+$inventory       = get_inventory();
 $inventoryById   = index_by_id($inventory);
 
 $form = [
@@ -167,7 +167,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
 
     if (!$errors) {
         // Read the job order again: it may have changed while the form was open.
-        $fresh = find_by_id(read_json('job_orders.json'), $id);
+        $fresh = find_by_id(get_job_orders(), $id);
 
         if (
             !$fresh
@@ -199,14 +199,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
             } else {
                 // Reuse the report ID of a request left behind by an earlier
                 // failed save, so a resubmit never creates a second request.
-                foreach (read_json('purchase_requisitions.json') as $requisition) {
+                foreach (get_requisitions() as $requisition) {
                     if ((int)($requisition['job_order_id'] ?? 0) === $id) {
                         $reportId = (int)($requisition['report_id'] ?? 0);
                         break;
                     }
                 }
                 if ($reportId < 1) {
-                    $reportId = next_id(read_json('reports.json'));
+                    $reportId = next_id(get_reports());
                 }
             }
 
@@ -239,13 +239,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
                     $requisitionId = (int)($requisition['id'] ?? 0);
 
                     // Issued stock can never be taken back by a revision.
-                    $movements = read_json('stock_movements.json');
+                    $movements = get_movements();
                     if (issued_for_requisition($movements, $requisitionId) > 0) {
                         $requisitionError = 'Parts have already been issued for this request, so it cannot be revised.';
                         return false;
                     }
 
-                    $purchaseOrders = read_json('purchase_orders.json');
+                    $purchaseOrders = get_purchase_orders();
                     if (active_purchase_order_for($purchaseOrders, $requisitionId)) {
                         $requisitionError = 'A purchase order already exists for this request, so it cannot be revised.';
                         return false;
@@ -438,7 +438,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'save') {
                         $message = 'Technical report #' . $reportId . ' has been submitted for engineer review.';
 
                         // A shortage is shown, but it does not block the request.
-                        $freshInventory = index_by_id(read_json('inventory.json'));
+                        $freshInventory = index_by_id(get_inventory());
                         $shortages = [];
 
                         foreach ($spareParts as $part) {

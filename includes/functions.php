@@ -653,8 +653,8 @@ function with_stock_lock(callable $work)
 // MUST be called while the stock lock is held.
 function reconcile_locked()
 {
-    $movements = read_json('stock_movements.json');
-    $inventory = read_json('inventory.json');
+    $movements = get_movements();
+    $inventory = get_inventory();
 
     $itemsById = index_by_id($inventory);
 
@@ -778,8 +778,8 @@ function apply_stock_changes_locked($changes)
         return $reconcile;
     }
 
-    $inventory = read_json('inventory.json');
-    $ledger    = read_json('stock_movements.json');
+    $inventory = get_inventory();
+    $ledger    = get_movements();
 
     $itemsById = index_by_id($inventory);
 

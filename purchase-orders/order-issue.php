@@ -26,7 +26,7 @@ $result = with_stock_lock(function () use ($id, $user, $issueInput, $snapshotInp
         return ['ok' => false, 'error' => 'Stock repair is required: ' . implode(' ', $reconcile['errors'])];
     }
 
-    $orders = read_json('purchase_orders.json');
+    $orders = get_purchase_orders();
     $order  = find_by_id($orders, $id);
 
     if (!$order) {
@@ -41,14 +41,14 @@ $result = with_stock_lock(function () use ($id, $user, $issueInput, $snapshotInp
         return ['ok' => false, 'error' => 'This purchase order is not open for issuing.'];
     }
 
-    $requisition = find_by_id(read_json('purchase_requisitions.json'), (int)$order['requisition_id']);
+    $requisition = find_by_id(get_requisitions(), (int)$order['requisition_id']);
 
     if (!$requisition) {
         return ['ok' => false, 'error' => 'The requisition linked to this order is missing.'];
     }
 
-    $inventory = index_by_id(read_json('inventory.json'));
-    $movements = read_json('stock_movements.json');
+    $inventory = index_by_id(get_inventory());
+    $movements = get_movements();
 
     if (!is_array($issueInput) || !is_array($snapshotInput)) {
         return ['ok' => false, 'error' => 'The issue form could not be read.'];
@@ -170,7 +170,7 @@ $result = with_stock_lock(function () use ($id, $user, $issueInput, $snapshotInp
     }
 
     // Work out the new status from the ledger.
-    $movements = read_json('stock_movements.json');
+    $movements = get_movements();
     $newStatus = purchase_order_status_from_ledger($order, $movements, $id);
     $saved     = false;
 
@@ -200,7 +200,7 @@ $result = with_stock_lock(function () use ($id, $user, $issueInput, $snapshotInp
     // though the stock was already issued. Recompute from the ledger and retry
     // once before reporting the problem.
     if (!$update['ok'] || !$saved) {
-        $movements = read_json('stock_movements.json');
+        $movements = get_movements();
         $retryStatus = purchase_order_status_from_ledger($order, $movements, $id);
         $retried     = false;
 
@@ -236,7 +236,7 @@ $result = with_stock_lock(function () use ($id, $user, $issueInput, $snapshotInp
         }
     }
 
-    return ['ok' => true, 'error' => '', 'status' => purchase_order_status_from_ledger($order, read_json('stock_movements.json'), $id)];
+    return ['ok' => true, 'error' => '', 'status' => purchase_order_status_from_ledger($order, get_movements(), $id)];
 });
 
 if (empty($result['ok'])) {

@@ -10,7 +10,7 @@ $user = current_user();
 $id = $_GET['id'] ?? '';
 $id = is_string($id) && ctype_digit($id) ? (int)$id : 0;
 
-$cars = read_json('cars.json');
+$cars = get_cars();
 $car  = find_by_id($cars, $id);
 
 // Customers use their own area, staff use the vehicle area. Either way the
@@ -28,11 +28,11 @@ if ($user['role'] === 'customer') {
     require_area('service_history');
 }
 
-$ownersById = index_by_id(read_json('users.json'));
+$ownersById = index_by_id(get_users());
 $owner      = $ownersById[(int)($car['owner_id'] ?? 0)] ?? null;
 
-$jobOrders = read_json('job_orders.json');
-$reports   = read_json('reports.json');
+$jobOrders = get_job_orders();
+$reports   = get_reports();
 
 $history   = service_history_for_car($id, $jobOrders, $reports);
 $lastDate  = last_service_date($history);

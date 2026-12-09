@@ -22,7 +22,7 @@ $result = with_stock_lock(function () use ($id, $user) {
         return ['ok' => false, 'error' => 'Stock repair is required: ' . implode(' ', $reconcile['errors'])];
     }
 
-    $inventory = read_json('inventory.json');
+    $inventory = get_inventory();
     $item      = find_by_id($inventory, $id);
 
     if (!$item) {
@@ -39,9 +39,9 @@ $result = with_stock_lock(function () use ($id, $user) {
         return ['ok' => false, 'error' => 'A manager can only archive an item with zero stock.'];
     }
 
-    $movements     = read_json('stock_movements.json');
-    $requisitions  = read_json('purchase_requisitions.json');
-    $purchaseOrders = read_json('purchase_orders.json');
+    $movements     = get_movements();
+    $requisitions  = get_requisitions();
+    $purchaseOrders = get_purchase_orders();
 
     // Open requisitions still waiting for this part.
     foreach ($requisitions as $requisition) {

@@ -9,7 +9,7 @@ $errors = [];
 $form = [];
 
 // Load the current record from storage using the session id.
-$users = read_json('users.json');
+$users = get_users();
 $me = find_by_id($users, $user['id']);
 
 if (!$me) {
@@ -138,7 +138,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // Re-read so the page always shows saved values.
-$me = find_by_id(read_json('users.json'), $user['id']);
+$me = find_by_id(get_users(), $user['id']);
 
 $pageTitle = 'My Profile';
 require '../includes/header.php';

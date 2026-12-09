@@ -25,7 +25,7 @@ if ($id <= 0) {
 }
 
 // The technician must exist, be a technical employee and be active.
-$technician = find_by_id(read_json('users.json'), $technicianId);
+$technician = find_by_id(get_users(), $technicianId);
 
 if (!$technician
     || ($technician['role'] ?? '') !== 'technical'

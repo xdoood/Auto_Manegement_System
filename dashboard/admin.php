@@ -5,7 +5,7 @@ require_area('users');
 
 $user = current_user();
 
-$users = read_json('users.json');
+$users = get_users();
 $byRole = count_by($users, 'role');
 
 $activeUsers = 0;

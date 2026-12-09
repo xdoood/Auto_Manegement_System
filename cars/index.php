@@ -6,10 +6,10 @@ require_area('service_history');
 
 $user = current_user();
 
-$cars      = read_json('cars.json');
-$jobOrders = read_json('job_orders.json');
-$reports   = read_json('reports.json');
-$ownersById = index_by_id(read_json('users.json'));
+$cars      = get_cars();
+$jobOrders = get_job_orders();
+$reports   = get_reports();
+$ownersById = index_by_id(get_users());
 
 // ---- Filters -----------------------------------------------------------
 $search = $_GET['q'] ?? '';

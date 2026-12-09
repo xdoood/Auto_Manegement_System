@@ -25,7 +25,7 @@ $result = with_stock_lock(function () use ($id, $user, $reason) {
         return ['ok' => false, 'error' => 'Stock repair is required: ' . implode(' ', $reconcile['errors'])];
     }
 
-    $orders = read_json('purchase_orders.json');
+    $orders = get_purchase_orders();
     $order  = find_by_id($orders, $id);
 
     if (!$order) {
@@ -90,11 +90,11 @@ $result = with_stock_lock(function () use ($id, $user, $reason) {
     }
 
     // Reopen the requisition when something is still outstanding.
-    $requisition = find_by_id(read_json('purchase_requisitions.json'), (int)$order['requisition_id']);
+    $requisition = find_by_id(get_requisitions(), (int)$order['requisition_id']);
     $reopened = false;
 
     if ($requisition) {
-        $movements = read_json('stock_movements.json');
+        $movements = get_movements();
         $remaining = 0;
 
         foreach (($requisition['items'] ?? []) as $line) {

@@ -8,7 +8,7 @@ $user = current_user();
 $id = $_GET['id'] ?? '';
 $id = is_string($id) && ctype_digit($id) ? (int)$id : 0;
 
-$orders = read_json('purchase_orders.json');
+$orders = get_purchase_orders();
 $order  = find_by_id($orders, $id);
 
 if (!$order) {
@@ -18,13 +18,13 @@ if (!$order) {
 
 $requisition = null;
 if (!empty($order['requisition_id'])) {
-    $requisition = find_by_id(read_json('purchase_requisitions.json'), (int)$order['requisition_id']);
+    $requisition = find_by_id(get_requisitions(), (int)$order['requisition_id']);
 }
 
-$inventory     = read_json('inventory.json');
-$movements     = read_json('stock_movements.json');
-$users         = read_json('users.json');
-$jobOrders     = read_json('job_orders.json');
+$inventory     = get_inventory();
+$movements     = get_movements();
+$users         = get_users();
+$jobOrders     = get_job_orders();
 
 $inventoryById = index_by_id($inventory);
 $usersById     = index_by_id($users);

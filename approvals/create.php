@@ -6,7 +6,7 @@ require_area('approvals_request');
 
 $user = current_user();
 
-$inventory = read_json('inventory.json');
+$inventory = get_inventory();
 $active    = active_items($inventory);
 $itemsById = index_by_id($inventory);
 

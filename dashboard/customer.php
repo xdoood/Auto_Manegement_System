@@ -7,7 +7,7 @@ $user = current_user();
 
 // Everything is filtered by the session id — never by a URL value.
 $myCars = [];
-foreach (read_json('cars.json') as $car) {
+foreach (get_cars() as $car) {
     if ((int)($car['owner_id'] ?? 0) === (int)$user['id']) {
         $myCars[] = $car;
     }
@@ -16,7 +16,7 @@ foreach (read_json('cars.json') as $car) {
 $myCarIds = array_column($myCars, 'id');
 
 $myOrders = [];
-foreach (read_json('job_orders.json') as $jo) {
+foreach (get_job_orders() as $jo) {
     if ((int)($jo['customer_id'] ?? 0) === (int)$user['id']) {
         $myOrders[] = $jo;
     }
@@ -30,7 +30,7 @@ $lastVisit = $myOrders[0] ?? null;
 $completed = count_where($myOrders, 'status', 'Completed');
 
 // Phase 8: one reminder per vehicle, from the combined service history.
-$reports = read_json('reports.json');
+$reports = get_reports();
 
 $carReminders = [];
 $overdueCount = 0;

@@ -8,15 +8,15 @@ $user = current_user();
 $cars = [];
 
 // Only records that belong to the logged-in customer.
-foreach (read_json('cars.json') as $car) {
+foreach (get_cars() as $car) {
     if ((int)($car['owner_id'] ?? 0) === (int)$user['id']) {
         $cars[] = $car;
     }
 }
 
 // Phase 8: each card shows when the next service is due.
-$jobOrders = read_json('job_orders.json');
-$reports   = read_json('reports.json');
+$jobOrders = get_job_orders();
+$reports   = get_reports();
 
 $pageTitle = 'My Cars';
 require '../includes/header.php';

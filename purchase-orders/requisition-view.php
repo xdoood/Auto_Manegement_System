@@ -7,7 +7,7 @@ require_area('purchase_orders');
 $id = $_GET['id'] ?? '';
 $id = is_string($id) && ctype_digit($id) ? (int)$id : 0;
 
-$requisitions = read_json('purchase_requisitions.json');
+$requisitions = get_requisitions();
 $requisition  = find_by_id($requisitions, $id);
 
 if (!$requisition) {
@@ -15,12 +15,12 @@ if (!$requisition) {
     exit('Requisition not found.');
 }
 
-$reports       = read_json('reports.json');
-$jobOrders     = read_json('job_orders.json');
-$inventory     = read_json('inventory.json');
-$movements     = read_json('stock_movements.json');
-$purchaseOrders = read_json('purchase_orders.json');
-$users         = read_json('users.json');
+$reports       = get_reports();
+$jobOrders     = get_job_orders();
+$inventory     = get_inventory();
+$movements     = get_movements();
+$purchaseOrders = get_purchase_orders();
+$users         = get_users();
 
 $report     = find_by_id($reports, (int)($requisition['report_id'] ?? 0));
 $jobOrder   = find_by_id($jobOrders, (int)($requisition['job_order_id'] ?? 0));
@@ -322,7 +322,7 @@ require '../includes/header.php';
                                     <?php endif; ?>
                                 </td>
                                 <td><?= e(shorten($old['decision_note'] ?? '', 60)) ?></td>
-                                <td class="text-end"><?= e(count($old['items'] ?? [])) ?></td>
+                                <td class="text-end"><?= e(shorten($old['items_text'] ?? '', 60)) ?></td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>

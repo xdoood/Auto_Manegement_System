@@ -151,7 +151,7 @@ $result = with_stock_lock(function () use ($id, $user, $note) {
     }
 
     // 2. Re-read the request and the ledger after reconciliation.
-    $approvals = read_json('approvals.json');
+    $approvals = get_approvals();
     $approval  = find_by_id($approvals, $id);
 
     if (!$approval) {
@@ -170,8 +170,8 @@ $result = with_stock_lock(function () use ($id, $user, $note) {
         return ['ok' => false, 'error' => 'Unknown approval type.', 'revert' => true];
     }
 
-    $movements  = read_json('stock_movements.json');
-    $inventory  = index_by_id(read_json('inventory.json'));
+    $movements  = get_movements();
+    $inventory  = index_by_id(get_inventory());
     $key        = 'adjust:approval:' . $id;
 
     // 3. Does an earlier attempt already have a movement for this request?
@@ -243,7 +243,7 @@ $result = with_stock_lock(function () use ($id, $user, $note) {
     }
 
     // 6. Finalise with the real before/after values.
-    $movements = read_json('stock_movements.json');
+    $movements = get_movements();
     $applied   = null;
     foreach ($movements as $movement) {
         if ((string)($movement['key'] ?? '') === $key) {

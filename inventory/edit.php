@@ -6,7 +6,7 @@ require_area('inventory_edit');
 $user      = current_user();
 $isManager = ($user['role'] === 'manager');
 
-$items = read_json('inventory.json');
+$items = get_inventory();
 
 // The id comes from the URL, so it is validated before anything is loaded.
 $id = $_GET['id'] ?? '';
@@ -56,7 +56,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $original = post_string('original_quantity');
 
         $result = with_stock_lock(function () use ($id, $clean, $user, $isManager, $original) {
-            $fresh = find_by_id(read_json('inventory.json'), $id);
+            $fresh = find_by_id(get_inventory(), $id);
 
             if (!$fresh) {
                 return ['ok' => false, 'error' => 'This item no longer exists.'];

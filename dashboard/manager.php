@@ -7,11 +7,11 @@ require_role('manager');
 
 $user = current_user();
 
-$jobOrders     = read_json('job_orders.json');
-$purchase      = read_json('purchase_orders.json');
-$inventory     = active_items(read_json('inventory.json'));
-$requisitions  = read_json('purchase_requisitions.json');
-$approvals     = read_json('approvals.json');
+$jobOrders     = get_job_orders();
+$purchase      = get_purchase_orders();
+$inventory     = active_items(get_inventory());
+$requisitions  = get_requisitions();
+$approvals     = get_approvals();
 
 $statusCounts = count_by($jobOrders, 'status');
 $poStatuses   = count_by($purchase, 'status');

@@ -8,7 +8,7 @@ $user = current_user();
 $id = $_GET['id'] ?? '';
 $id = is_string($id) && ctype_digit($id) ? (int)$id : 0;
 
-$order = find_by_id(read_json('job_orders.json'), $id);
+$order = find_by_id(get_job_orders(), $id);
 
 if (!$order) {
     http_response_code(404);
@@ -22,8 +22,8 @@ if ($user['role'] === 'technical' && !$isMyJob) {
     exit('Job order not found.');
 }
 
-$usersById = index_by_id(read_json('users.json'));
-$carsById  = index_by_id(read_json('cars.json'));
+$usersById = index_by_id(get_users());
+$carsById  = index_by_id(get_cars());
 
 $customer   = $usersById[(int)($order['customer_id'] ?? 0)] ?? null;
 $car        = $carsById[(int)($order['car_id'] ?? 0)] ?? null;
@@ -31,18 +31,18 @@ $technician = $usersById[(int)($order['technician_id'] ?? 0)] ?? null;
 
 // Latest report for this job order (there is at most one at a time).
 $report = null;
-foreach (read_json('reports.json') as $row) {
+foreach (get_reports() as $row) {
     if ((int)($row['job_order_id'] ?? 0) === $id) {
         $report = $row;
     }
 }
 
 // The parts requisition belongs to the report, and POs belong to the PR.
-$requisitions  = read_json('purchase_requisitions.json');
+$requisitions  = get_requisitions();
 $requisition   = $report ? find_requisition_by_report($requisitions, (int)$report['id']) : null;
-$purchaseOrders = read_json('purchase_orders.json');
+$purchaseOrders = get_purchase_orders();
 $linkedOrders  = $requisition ? purchase_orders_for_requisition($purchaseOrders, (int)$requisition['id']) : [];
-$movements     = read_json('stock_movements.json');
+$movements     = get_movements();
 
 $reopenError = '';
 

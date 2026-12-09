@@ -26,7 +26,7 @@ $result = with_stock_lock(function () use ($id, $user) {
         return ['ok' => false, 'error' => 'Stock repair is required: ' . implode(' ', $reconcile['errors'])];
     }
 
-    $requisition = find_by_id(read_json('purchase_requisitions.json'), $id);
+    $requisition = find_by_id(get_requisitions(), $id);
 
     if (!$requisition) {
         return ['ok' => false, 'error' => 'Requisition not found.'];
@@ -36,14 +36,14 @@ $result = with_stock_lock(function () use ($id, $user) {
         return ['ok' => false, 'error' => 'Only an approved requisition can become a purchase order.'];
     }
 
-    $purchaseOrders = read_json('purchase_orders.json');
+    $purchaseOrders = get_purchase_orders();
 
     if (active_purchase_order_for($purchaseOrders, $id)) {
         return ['ok' => false, 'error' => 'This requisition already has an open purchase order.'];
     }
 
-    $movements = read_json('stock_movements.json');
-    $inventory = index_by_id(read_json('inventory.json'));
+    $movements = get_movements();
+    $inventory = index_by_id(get_inventory());
 
     // Only the part of the request that was not issued yet.
     $lines = [];

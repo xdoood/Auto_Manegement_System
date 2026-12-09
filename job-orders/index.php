@@ -6,9 +6,9 @@ require_area('job_orders');
 
 $user = current_user();
 
-$orders = read_json('job_orders.json');
-$users  = read_json('users.json');
-$cars   = read_json('cars.json');
+$orders = get_job_orders();
+$users  = get_users();
+$cars   = get_cars();
 
 $usersById = index_by_id($users);
 $carsById  = index_by_id($cars);

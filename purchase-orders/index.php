@@ -5,11 +5,11 @@
 require '../includes/config.php';
 require_area('purchase_orders');
 
-$requisitions = read_json('purchase_requisitions.json');
-$orders       = read_json('purchase_orders.json');
-$reports      = read_json('reports.json');
-$jobOrders    = read_json('job_orders.json');
-$users        = read_json('users.json');
+$requisitions = get_requisitions();
+$orders       = get_purchase_orders();
+$reports      = get_reports();
+$jobOrders    = get_job_orders();
+$users        = get_users();
 
 $reportsById    = index_by_id($reports);
 $jobOrdersById  = index_by_id($jobOrders);

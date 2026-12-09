@@ -35,7 +35,7 @@ if ($action === 'reject' && mb_strlen($note) < 5) {
     redirect('purchase-orders/requisition-view.php?id=' . $id);
 }
 
-$requisition = find_by_id(read_json('purchase_requisitions.json'), $id);
+$requisition = find_by_id(get_requisitions(), $id);
 
 if (!$requisition) {
     http_response_code(404);
@@ -47,7 +47,7 @@ if (($requisition['status'] ?? '') !== 'Pending') {
     redirect('purchase-orders/requisition-view.php?id=' . $id);
 }
 
-$purchaseOrders = read_json('purchase_orders.json');
+$purchaseOrders = get_purchase_orders();
 if (active_purchase_order_for($purchaseOrders, $id)) {
     set_flash('This requisition already has an open purchase order.', 'warning');
     redirect('purchase-orders/requisition-view.php?id=' . $id);
@@ -82,7 +82,7 @@ $result = update_json('purchase_requisitions.json', function (&$rows) use (
 
         if ($action === 'approve') {
             // The report must be approved before the parts request.
-            $jobOrders = read_json('job_orders.json');
+            $jobOrders = get_job_orders();
             $jobOrder  = find_by_id($jobOrders, (int)($row['job_order_id'] ?? 0));
 
             if (!$jobOrder || ($jobOrder['status'] ?? '') !== 'Approved') {

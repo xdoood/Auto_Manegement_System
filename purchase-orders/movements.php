@@ -23,9 +23,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'repair')
     }
 }
 
-$movements = read_json('stock_movements.json');
-$inventory = read_json('inventory.json');
-$users     = read_json('users.json');
+$movements = get_movements();
+$inventory = get_inventory();
+$users     = get_users();
 
 $usersById = index_by_id($users);
 $totals    = ledger_totals($movements);

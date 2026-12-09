@@ -7,10 +7,10 @@ require_role('engineer');
 
 $user = current_user();
 
-$jobOrders    = read_json('job_orders.json');
-$purchase     = read_json('purchase_orders.json');
-$reports      = read_json('reports.json');
-$requisitions = read_json('purchase_requisitions.json');
+$jobOrders    = get_job_orders();
+$purchase     = get_purchase_orders();
+$reports      = get_reports();
+$requisitions = get_requisitions();
 
 $statusCounts = count_by($jobOrders, 'status');
 $poStatuses   = count_by($purchase, 'status');

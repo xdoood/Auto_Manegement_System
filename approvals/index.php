@@ -6,9 +6,9 @@ require_area('approvals_view');
 
 $user = current_user();
 
-$approvals = read_json('approvals.json');
-$inventory = read_json('inventory.json');
-$users     = read_json('users.json');
+$approvals = get_approvals();
+$inventory = get_inventory();
+$users     = get_users();
 
 $inventoryById = index_by_id($inventory);
 $usersById     = index_by_id($users);

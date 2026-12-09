@@ -5,10 +5,10 @@ require_area('financials');
 
 $user = current_user();
 
-$financials = read_json('financials.json');
-$jobOrders  = read_json('job_orders.json');
-$inventory  = active_items(read_json('inventory.json'));
-$approvals  = read_json('approvals.json');
+$financials = get_financials();
+$jobOrders  = get_job_orders();
+$inventory  = active_items(get_inventory());
+$approvals  = get_approvals();
 
 $pendingApprovals = 0;
 foreach ($approvals as $approval) {

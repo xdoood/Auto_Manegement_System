@@ -9,7 +9,7 @@ $user = current_user();
 
 // Only job orders assigned to this technician. The id comes from the session.
 $myOrders = [];
-foreach (read_json('job_orders.json') as $jo) {
+foreach (get_job_orders() as $jo) {
     if ((int)($jo['technician_id'] ?? 0) === (int)$user['id']) {
         $myOrders[] = $jo;
     }

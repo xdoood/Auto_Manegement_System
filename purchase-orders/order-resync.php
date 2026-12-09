@@ -23,7 +23,7 @@ $result = with_stock_lock(function () use ($id) {
         return ['ok' => false, 'error' => 'Stock repair is required: ' . implode(' ', $reconcile['errors'])];
     }
 
-    $orders = read_json('purchase_orders.json');
+    $orders = get_purchase_orders();
     $order  = find_by_id($orders, $id);
 
     if (!$order) {
@@ -40,7 +40,7 @@ $result = with_stock_lock(function () use ($id) {
         return ['ok' => false, 'error' => 'Only an open or issued purchase order can be re-synced.'];
     }
 
-    $movements    = read_json('stock_movements.json');
+    $movements    = get_movements();
     $ledgerStatus = purchase_order_status_from_ledger($order, $movements, $id);
 
     if ($ledgerStatus === $status) {

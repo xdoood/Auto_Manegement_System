@@ -5,8 +5,8 @@ require_area('job_orders_manage');
 
 $user = current_user();
 
-$users = read_json('users.json');
-$cars  = read_json('cars.json');
+$users = get_users();
+$cars  = get_cars();
 
 $usersById = index_by_id($users);
 

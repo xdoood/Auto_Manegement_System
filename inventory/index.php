@@ -5,7 +5,7 @@ require '../includes/config.php';
 require_area('inventory');
 
 $user  = current_user();
-$items = read_json('inventory.json');
+$items = get_inventory();
 
 $search = $_GET['q'] ?? '';
 $search = is_string($search) ? trim($search) : '';
