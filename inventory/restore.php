@@ -15,32 +15,11 @@ csrf_check();
 $id = post_string('id');
 $id = ctype_digit($id) ? (int)$id : 0;
 
-$result = with_stock_lock(function () use ($id) {
-    $restored = false;
-
-    $update = update_json('inventory.json', function (&$rows) use ($id, &$restored) {
-        foreach ($rows as $index => $row) {
-            if ((int)($row['id'] ?? 0) !== $id) {
-                continue;
-            }
-            if (($row['status'] ?? 'active') !== 'archived') {
-                return false;
-            }
-
-            $rows[$index]['status'] = 'active';
-            unset($rows[$index]['archived_at'], $rows[$index]['archived_by']);
-            $restored = true;
-            return true;
-        }
-        return false;
-    });
-
-    if (!$update['ok'] || !$restored) {
-        return ['ok' => false, 'error' => 'The item could not be restored.'];
-    }
-
-    return ['ok' => true, 'error' => ''];
-});
+$pdo=db(); $pdo->beginTransaction();
+try { $item=db_one('SELECT id,status FROM inventory WHERE id=? FOR UPDATE',[$id]);
+    if (!$item || $item['status'] !== 'archived') throw new RuntimeException('The item could not be restored.');
+    db_run('UPDATE inventory SET status="active", archived_at=NULL, archived_by=NULL WHERE id=?',[$id]); $pdo->commit(); $result=['ok'=>true,'error'=>''];
+} catch (Throwable $e) { if($pdo->inTransaction())$pdo->rollBack(); $result=['ok'=>false,'error'=>$e->getMessage()]; }
 
 if (!$result['ok']) {
     set_flash($result['error'] ?? 'The item could not be restored.', 'warning');

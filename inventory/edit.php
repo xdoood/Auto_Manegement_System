@@ -55,92 +55,57 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$errors) {
         $original = post_string('original_quantity');
 
-        $result = with_stock_lock(function () use ($id, $clean, $user, $isManager, $original) {
-            $fresh = find_by_id(get_inventory(), $id);
+        $pdo = db();
+        $pdo->beginTransaction();
+        try {
+            $fresh = db_one('SELECT * FROM inventory WHERE id = ? FOR UPDATE', [$id]);
 
             if (!$fresh) {
-                return ['ok' => false, 'error' => 'This item no longer exists.'];
+                throw new RuntimeException('This item no longer exists.');
             }
 
             if (($fresh['status'] ?? 'active') === 'archived') {
-                return ['ok' => false, 'error' => 'Archived items cannot be edited.'];
+                throw new RuntimeException('Archived items cannot be edited.');
             }
 
             $currentQuantity = (int)$fresh['quantity'];
 
             // Managers keep the stock count unchanged; they request a change.
             if ($isManager && (int)$clean['quantity'] !== $currentQuantity) {
-                return [
-                    'ok'    => false,
-                    'error' => 'Managers cannot change stock directly. Submit an approval request instead.',
-                ];
+                throw new RuntimeException('Managers cannot change stock directly. Submit an approval request instead.');
             }
 
             // Owners may change stock, but only from the quantity they saw.
             if (!$isManager) {
                 if (!ctype_digit($original) || (int)$original !== $currentQuantity) {
-                    return [
-                        'ok'    => false,
-                        'error' => 'Stock changed while the form was open. Reload the item and try again.',
-                    ];
+                    throw new RuntimeException('Stock changed while the form was open. Reload the item and try again.');
                 }
 
                 $delta = (int)$clean['quantity'] - $currentQuantity;
 
                 if ($delta !== 0) {
-                    $stock = apply_stock_changes_locked([[
-                        'type'           => 'adjustment',
-                        'item_id'        => $id,
-                        'quantity'       => $delta,
-                        'reference_type' => 'inventory_item',
-                        'reference_id'   => $id,
-                        'user_id'        => (int)$user['id'],
-                        'note'           => 'Manual stock correction',
-                    ]]);
-
-                    if (!$stock['ok']) {
-                        return ['ok' => false, 'error' => implode(' ', $stock['errors'])];
-                    }
+                    $key = 'adjust:inventory:' . $id . ':' . date('YmdHis');
+                    db_run('INSERT INTO stock_movements (`key`, type, item_id, item_name, quantity, quantity_before, quantity_after, reference_type, reference_id, user_id, `date`, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+                        $key, 'adjustment', $id, $fresh['name'], $delta, $currentQuantity,
+                        $currentQuantity + $delta, 'inventory_item', $id, (int)$user['id'], date('Y-m-d'),
+                        date('Y-m-d H:i:s'), 'Manual stock correction'
+                    ]);
+                    db_run('UPDATE inventory SET quantity = ? WHERE id = ?', [$currentQuantity + $delta, $id]);
                 }
             }
 
-            $found = false;
+            $sql = 'UPDATE inventory SET name = ?, description = ?, unit_price = ?, min_stock = ? WHERE id = ?';
+            $params = [$clean['name'], $clean['description'], $clean['unit_price'], $clean['min_stock'], $id];
+            db_run($sql,$params);
 
-            $update = update_json('inventory.json', function (&$rows) use ($id, $clean, $isManager, &$found) {
-                foreach ($rows as $index => $row) {
-                    if ((int)$row['id'] !== $id) {
-                        continue;
-                    }
-
-                    if (($row['status'] ?? 'active') === 'archived') {
-                        return false;
-                    }
-
-                    $rows[$index]['name']        = $clean['name'];
-                    $rows[$index]['description'] = $clean['description'];
-                    $rows[$index]['unit_price']  = $clean['unit_price'];
-                    $rows[$index]['min_stock']   = $clean['min_stock'];
-
-                    if (!$isManager) {
-                        $rows[$index]['quantity'] = $clean['quantity'];
-                    }
-
-                    $found = true;
-                    return true;
-                }
-                return false;
-            });
-
-            if (!$update['ok']) {
-                return ['ok' => false, 'error' => 'The item could not be saved. Please try again.'];
+            $pdo->commit();
+            $result = ['ok' => true, 'error' => ''];
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
             }
-
-            if (!$found) {
-                return ['ok' => false, 'error' => 'This item no longer exists.'];
-            }
-
-            return ['ok' => true, 'error' => ''];
-        });
+            $result = ['ok' => false, 'error' => $e->getMessage()];
+        }
 
         if ($result['ok']) {
             set_flash('Item "' . $clean['name'] . '" has been updated.');

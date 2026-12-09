@@ -618,12 +618,13 @@ function validate_item($input)
     return [$item, $errors];
 }
 
-// ---- Phase 7: stock lock, ledger and reconciliation --------------------
+// ---- Legacy JSON stock code retained only as disabled compatibility text.
+if (false) {
 // Every operation that changes inventory.quantity uses the same lock file.
 // The lock is always taken BEFORE any update_json() file lock, so there is
 // only one lock order in the whole application.
 
-function with_stock_lock(callable $work)
+function legacy_with_stock_lock(callable $work)
 {
     $handle = @fopen(DATA_PATH . '/.stock.lock', 'c+');
 
@@ -651,7 +652,7 @@ function with_stock_lock(callable $work)
 // Apply every movement that was written but not yet applied.
 // Fails closed: if any movement is invalid, nothing is written at all.
 // MUST be called while the stock lock is held.
-function reconcile_locked()
+function legacy_reconcile_locked()
 {
     $movements = get_movements();
     $inventory = get_inventory();
@@ -771,7 +772,7 @@ function reconcile_locked()
 
 // Write new movements, then change the inventory and mark them applied.
 // MUST be called while the stock lock is held.
-function apply_stock_changes_locked($changes)
+function legacy_apply_stock_changes_locked($changes)
 {
     $reconcile = reconcile_locked();
     if (!$reconcile['ok']) {
@@ -920,11 +921,44 @@ function apply_stock_changes_locked($changes)
 }
 
 // Convenience wrapper that takes the lock for a single stock change.
-function apply_stock_changes($changes)
+function legacy_apply_stock_changes($changes)
 {
     return with_stock_lock(function () use ($changes) {
         return apply_stock_changes_locked($changes);
     });
+}
+}
+
+// Purchase-order callers retain their existing callback contract, while the
+// SQL stock implementation in db.php owns the actual transaction.
+function with_stock_lock(callable $work)
+{
+    $pdo = db();
+    $started = !$pdo->inTransaction();
+    if ($started) {
+        $pdo->beginTransaction();
+    }
+
+    try {
+        $result = $work();
+        if (!is_array($result)) {
+            throw new RuntimeException('The stock operation returned no result.');
+        }
+        if ($started) {
+            $pdo->commit();
+        }
+        return $result;
+    } catch (Throwable $e) {
+        if ($started && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        return ['ok' => false, 'errors' => [$e->getMessage()], 'applied' => 0];
+    }
+}
+
+function reconcile_locked()
+{
+    return ['ok' => true, 'errors' => [], 'applied' => 0];
 }
 
 // How many units of one item were actually issued for a PR.

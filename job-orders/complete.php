@@ -16,30 +16,8 @@ $user = current_user();
 $id = post_string('id');
 $id = ctype_digit($id) ? (int)$id : 0;
 
-$completed = false;
-
-$result = update_json('job_orders.json', function (&$orders) use ($id, $user, &$completed) {
-    foreach ($orders as $index => $order) {
-        if ((int)($order['id'] ?? 0) !== $id) {
-            continue;
-        }
-
-        // Only an approved job can be completed. Never from Open, Assigned,
-        // In Progress or Waiting for Engineer Review.
-        if (($order['status'] ?? '') !== 'Approved') {
-            return false;
-        }
-
-        $orders[$index]['status']       = 'Completed';
-        $orders[$index]['completed_at'] = date('Y-m-d H:i:s');
-        $orders[$index]['completed_by'] = (int)$user['id'];
-
-        $completed = true;
-        return true;
-    }
-
-    return false;
-});
+$result = db_complete_job_order($id, (int)$user['id']);
+$completed = $result['value'] ?? false;
 
 if (!$result['ok']) {
     set_flash('The job order could not be completed. Please try again.', 'danger');

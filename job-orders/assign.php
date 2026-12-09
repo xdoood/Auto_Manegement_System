@@ -34,34 +34,9 @@ if (!$technician
     redirect('job-orders/view.php?id=' . $id);
 }
 
-$changed = false;
-$blocked = false;
-
-$result = update_json('job_orders.json', function (&$orders) use ($id, $technicianId, $user, &$changed, &$blocked) {
-    foreach ($orders as $index => $order) {
-        if ((int)($order['id'] ?? 0) !== $id) {
-            continue;
-        }
-
-        $status = $order['status'] ?? '';
-
-        // Only a job that has not started yet may be assigned.
-        if ($status !== 'Open' && $status !== 'Assigned') {
-            $blocked = true;
-            return false;
-        }
-
-        $orders[$index]['technician_id'] = $technicianId;
-        $orders[$index]['status']        = 'Assigned';
-        $orders[$index]['assigned_by']   = (int)$user['id'];
-        $orders[$index]['assigned_at']   = date('Y-m-d H:i:s');
-
-        $changed = true;
-        return true;
-    }
-
-    return false;
-});
+$result = db_assign_job_order($id, $technicianId, (int)$user['id']);
+$changed = ($result['value'] ?? '') === 'assigned';
+$blocked = ($result['value'] ?? '') === 'blocked';
 
 if (!$result['ok']) {
     set_flash('The assignment could not be saved. Please try again.', 'danger');

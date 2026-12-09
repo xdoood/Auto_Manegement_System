@@ -67,89 +67,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_string('action') === 'reopen')
         $reopenError = 'The reason must not be more than 1000 characters.';
     }
 
-    if ($reopenError === '' && $requisition) {
-        if (issued_for_requisition($movements, (int)$requisition['id']) > 0) {
-            $reopenError = 'Parts have already been issued for this job, so the report can no longer be revised.';
-        } elseif (active_purchase_order_for($purchaseOrders, (int)$requisition['id'])) {
-            $reopenError = 'Cancel or finish the open purchase order before returning the report.';
-        }
-    }
-
     if ($reopenError === '') {
-        $reopened = false;
+        $result = db_reopen_job_order($id, (int)$user['id'], $reason);
 
-        $result = update_json('job_orders.json', function (&$orders) use ($id, $user, $reason, &$reopened) {
-            foreach ($orders as $index => $row) {
-                if ((int)($row['id'] ?? 0) !== $id) {
-                    continue;
-                }
-                if (($row['status'] ?? '') !== 'Approved') {
-                    return false;
-                }
-
-                $orders[$index]['status']        = 'In Progress';
-                $orders[$index]['reopened_at']   = date('Y-m-d H:i:s');
-                $orders[$index]['reopened_by']   = (int)$user['id'];
-                $orders[$index]['reopen_reason'] = $reason;
-                $reopened = true;
-                return true;
-            }
-            return false;
-        });
-
-        if (!$result['ok'] || !$reopened) {
-            $reopenError = 'The job order could not be reopened. Please try again.';
+        if (!$result['ok']) {
+            $reopenError = $result['error'] ?? 'The job order could not be reopened. Please try again.';
         } else {
-            // Mark the report as returned for revision.
-            if ($report) {
-                update_json('reports.json', function (&$reports) use ($id, $reason) {
-                    foreach ($reports as $index => $row) {
-                        if ((int)($row['job_order_id'] ?? 0) !== $id) {
-                            continue;
-                        }
-                        $reports[$index]['review_status'] = 'Returned for revision';
-                        $reports[$index]['review_notes']  = $reason;
-                        return true;
-                    }
-                    return false;
-                });
-            }
-
-            // Move the PR back to Pending and keep the old decision in history.
-            if ($requisition) {
-                update_json('purchase_requisitions.json', function (&$rows) use ($requisition) {
-                    foreach ($rows as $index => $row) {
-                        if ((int)($row['id'] ?? 0) !== (int)$requisition['id']) {
-                            continue;
-                        }
-
-                        $history = $row['history'] ?? [];
-                        if (!empty($row['decided_by']) || !empty($row['decided_at'])
-                            || in_array($row['status'] ?? '', ['Rejected', 'Approved', 'Cancelled'], true)) {
-                            $history[] = [
-                                'revision'          => (int)($row['revision'] ?? 1),
-                                'status'            => $row['status'] ?? '',
-                                'items'             => $row['items'] ?? [],
-                                'decided_by'        => $row['decided_by'] ?? null,
-                                'decided_at'        => $row['decided_at'] ?? null,
-                                'decision_note'     => $row['decision_note'] ?? '',
-                                'purchase_order_id' => $row['purchase_order_id'] ?? null,
-                            ];
-                        }
-
-                        $rows[$index]['status']            = 'Pending';
-                        $rows[$index]['decided_by']        = null;
-                        $rows[$index]['decided_at']        = null;
-                        $rows[$index]['decision_note']     = '';
-                        $rows[$index]['purchase_order_id'] = null;
-                        $rows[$index]['history']           = $history;
-                        $rows[$index]['updated_at']        = date('Y-m-d H:i:s');
-                        return true;
-                    }
-                    return false;
-                });
-            }
-
             set_flash('Job order #' . $id . ' was returned to the technician for revision.');
             redirect('job-orders/view.php?id=' . $id);
         }

@@ -57,60 +57,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (!$errors) {
-        $approve    = ($action === 'approve');
-        $newStatus  = $approve ? 'Approved' : 'In Progress';
-        $reviewWord = $approve ? 'Approved' : 'Returned for correction';
+        $approve = ($action === 'approve');
+        $result = db_review_job_report($id, (int)$report['id'], (int)$user['id'], $approve, trim($notes));
 
-        $changed = false;
-
-        $result = update_json('job_orders.json', function (&$orders) use ($id, $user, $newStatus, &$changed) {
-            foreach ($orders as $index => $row) {
-                if ((int)($row['id'] ?? 0) !== $id) {
-                    continue;
-                }
-
-                if (($row['status'] ?? '') !== 'Waiting for Engineer Review') {
-                    return false;
-                }
-
-                $orders[$index]['status']      = $newStatus;
-                $orders[$index]['reviewed_by'] = (int)$user['id'];
-                $orders[$index]['reviewed_at'] = date('Y-m-d H:i:s');
-
-                if ($newStatus === 'Approved') {
-                    // Approval only authorises the repair and the parts request.
-                    // The job is completed later, as its own action.
-                    $orders[$index]['approved_at'] = date('Y-m-d H:i:s');
-                }
-
-                $changed = true;
-                return true;
-            }
-
-            return false;
-        });
-
-        if (!$result['ok'] || !$changed) {
+        if (!$result['ok'] || !$result['value']) {
             $errors['general'] = 'The review could not be saved. Please try again.';
         } else {
-            // Record the decision on the report as well.
-            update_json('reports.json', function (&$reports) use ($id, $user, $reviewWord, $notes) {
-                foreach ($reports as $index => $row) {
-                    if ((int)($row['job_order_id'] ?? 0) !== $id) {
-                        continue;
-                    }
-
-                    $reports[$index]['review_status'] = $reviewWord;
-                    $reports[$index]['review_notes']  = trim($notes);
-                    $reports[$index]['reviewed_by']   = (int)$user['id'];
-                    $reports[$index]['reviewed_at']   = date('Y-m-d H:i:s');
-
-                    return true;
-                }
-
-                return false;
-            });
-
             set_flash($approve
                 ? 'Job order #' . $id . ' is approved. The parts requisition can now be reviewed.'
                 : 'Job order #' . $id . ' was returned to the technician for correction.',

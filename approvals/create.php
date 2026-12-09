@@ -45,39 +45,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (!$errors) {
-        $newId = 0;
-        $now   = date('Y-m-d H:i:s');
-
-        $result = update_json('approvals.json', function (&$approvals) use (
-            $user, $item, $form, $now, &$newId
-        ) {
-            $newId = next_id($approvals);
-
-            $approvals[] = [
-                'id'                => $newId,
-                'requester_id'      => (int)$user['id'],
-                'action_type'       => 'stock_adjustment',
-                'related_type'      => 'inventory_item',
-                'related_id'        => (int)$item['id'],
-                'description'       => $form['description'],
-                'payload'           => [
-                    'quantity'            => (int)$form['quantity'],
-                    'quantity_at_request' => (int)$item['quantity'],
-                ],
-                'status'            => 'Pending',
-                'created_at'        => $now,
-                'decided_by'        => null,
-                'decided_at'        => null,
-                'decision_note'     => '',
-                'executed_at'       => null,
-                'quantity_before'   => null,
-                'quantity_after'    => null,
-            ];
-
-            return true;
-        });
-
-        if ($result['ok'] && $newId > 0) {
+        db_run('INSERT INTO approvals (requester_id, action_type, related_type, related_id, description, quantity, quantity_at_request, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)', [(int)$user['id'], 'stock_adjustment', 'inventory_item', (int)$item['id'], $form['description'], (int)$form['quantity'], (int)$item['quantity'], 'Pending', date('Y-m-d H:i:s')]);
+        $newId = (int)db()->lastInsertId();
+        if ($newId > 0) {
             set_flash('Approval request #' . $newId . ' was sent to the owner.');
             redirect('approvals/index.php');
         }

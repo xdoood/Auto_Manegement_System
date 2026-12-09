@@ -39,53 +39,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // through an owner-approved adjustment. The server enforces this.
         $openingQuantity = $isManager ? 0 : (int)$item['quantity'];
 
-        $result = with_stock_lock(function () use ($item, $user, $openingQuantity) {
-            $newId = 0;
-
-            $created = update_json('inventory.json', function (&$items) use ($item, &$newId) {
-                $newId = next_id($items);
-
-                $items[] = [
-                    'id'               => $newId,
-                    'name'             => $item['name'],
-                    'description'      => $item['description'],
-                    'quantity'         => 0,
-                    'unit_price'       => $item['unit_price'],
-                    'min_stock'        => $item['min_stock'],
-                    'status'           => 'active',
-                    'last_movement_id' => 0,
-                ];
-
-                return true;
-            });
-
-            if (!$created['ok'] || $newId <= 0) {
-                return ['ok' => false, 'error' => 'The item could not be saved. Please try again.'];
-            }
+        $pdo = db();
+        $pdo->beginTransaction();
+        try {
+            db_run('INSERT INTO inventory (name,description,quantity,unit_price,min_stock,status) VALUES (?,?,?,?,?,?)', [$item['name'],$item['description'],0,$item['unit_price'],$item['min_stock'],'active']);
+            $newId=(int)$pdo->lastInsertId();
 
             if ($openingQuantity > 0) {
-                $stock = apply_stock_changes_locked([[
-                    'key'            => 'opening:' . $newId,
-                    'type'           => 'opening',
-                    'item_id'        => $newId,
-                    'quantity'       => $openingQuantity,
-                    'reference_type' => 'inventory_item',
-                    'reference_id'   => $newId,
-                    'user_id'        => (int)$user['id'],
-                    'note'           => 'Opening stock when the item was created',
-                ]]);
-
-                if (!$stock['ok']) {
-                    return [
-                        'ok'    => false,
-                        'error' => 'The item was saved with zero stock, but the opening stock could not be recorded: '
-                                 . implode(' ', $stock['errors']),
-                    ];
+                $lockedItem = db_one('SELECT * FROM inventory WHERE id = ? FOR UPDATE', [$newId]);
+                $before = (int)$lockedItem['quantity'];
+                $after = $before + $openingQuantity;
+                db_run('INSERT INTO stock_movements (`key`, type, item_id, item_name, quantity, quantity_before, quantity_after, reference_type, reference_id, user_id, `date`, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+                    'opening:' . $newId, 'opening', $newId, $lockedItem['name'], $openingQuantity,
+                    $before, $after, 'inventory_item', $newId, (int)$user['id'], date('Y-m-d'),
+                    date('Y-m-d H:i:s'), 'Opening stock when the item was created'
+                ]);
+                db_run('UPDATE inventory SET quantity = ? WHERE id = ?', [$after, $newId]);
                 }
-            }
-
-            return ['ok' => true, 'id' => $newId];
-        });
+            $pdo->commit(); $result=['ok'=>true,'id'=>$newId];
+        } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); $result=['ok'=>false,'error'=>$e->getMessage()]; }
 
         if ($result['ok']) {
             set_flash('Item "' . $item['name'] . '" has been added.');

@@ -79,6 +79,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors['car_id'] = 'That vehicle does not belong to the selected customer.';
         }
     }
+    if (!isset($errors['customer_id']) && empty($carsByOwner[(int)$clean['customer_id']])) {
+        $errors['car_id'] = 'This customer has no vehicles.';
+    }
 
     // Optional technician: must be an active technical employee.
     $technicianId = 0;
@@ -95,27 +98,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (!$errors) {
-        $newId = 0;
+        $result = db_create_job_order($clean, $technicianId, (int)$user['id']);
+        $newId = $result['value'] ?? 0;
 
-        $result = update_json('job_orders.json', function (&$rows) use ($clean, $technicianId, $user, &$newId) {
-            $newId = next_id($rows);
-
-            $rows[] = [
-                'id'            => $newId,
-                'customer_id'   => (int)$clean['customer_id'],
-                'car_id'        => (int)$clean['car_id'],
-                'complaint'     => $clean['complaint'],
-                'date'          => $clean['date'],
-                'technician_id' => $technicianId > 0 ? $technicianId : null,
-                'status'        => $technicianId > 0 ? 'Assigned' : 'Open',
-                'created_by'    => (int)$user['id'],
-                'created_at'    => date('Y-m-d H:i:s'),
-            ];
-
-            return true;
-        });
-
-        if ($result['ok'] && $newId > 0) {
+        if ($result['ok']) {
             set_flash('Job order #' . $newId . ' has been created.');
             redirect('job-orders/view.php?id=' . $newId);
         }
@@ -167,14 +153,16 @@ require '../includes/header.php';
 
                     <div class="col-md-6">
                         <label class="form-label">Vehicle</label>
-                        <select name="car_id" class="form-select">
+                        <select name="car_id" class="form-select" disabled>
                             <option value="">Choose a vehicle...</option>
+                        </select>
+                        <template id="job-order-vehicles">
                             <?php foreach ($customers as $customer): ?>
                                 <?php $ownerCars = $carsByOwner[(int)$customer['id']] ?? []; ?>
                                 <?php if (!$ownerCars): ?>
                                     <?php continue; ?>
                                 <?php endif; ?>
-                                <optgroup label="<?= e($customer['name']) ?>">
+                                <optgroup label="<?= e($customer['name']) ?>" data-customer-id="<?= e($customer['id']) ?>">
                                     <?php foreach ($ownerCars as $car): ?>
                                         <option value="<?= e($car['id']) ?>"
                                             <?= (string)$form['car_id'] === (string)$car['id'] ? 'selected' : '' ?>>
@@ -183,7 +171,7 @@ require '../includes/header.php';
                                     <?php endforeach; ?>
                                 </optgroup>
                             <?php endforeach; ?>
-                        </select>
+                        </template>
                         <?php if (isset($errors['car_id'])): ?>
                             <div class="text-danger small mt-1"><?= e($errors['car_id']) ?></div>
                         <?php endif; ?>
@@ -224,8 +212,37 @@ require '../includes/header.php';
                     </div>
                 </div>
 
-                <button class="btn btn-brand mt-3">Create Job Order</button>
+                <button type="submit" class="btn btn-brand mt-3" disabled>Create Job Order</button>
             </form>
+            <script>
+                (() => {
+                    const options = document.getElementById('job-order-vehicles');
+                    const form = options.closest('form');
+                    const customer = form.elements.customer_id;
+                    const vehicle = form.elements.car_id;
+                    const submit = form.querySelector('button[type="submit"]');
+                    const groups = Array.from(options.content.querySelectorAll('optgroup'));
+
+                    function showVehicles(resetSelection) {
+                        const group = groups.find(group => group.dataset.customerId === customer.value);
+                        const placeholder = vehicle.options[0];
+                        placeholder.textContent = customer.value && !group
+                            ? 'This customer has no vehicles.'
+                            : 'Choose a vehicle...';
+                        vehicle.replaceChildren(placeholder);
+                        if (group) {
+                            vehicle.append(group.cloneNode(true));
+                        }
+                        if (resetSelection || !group) {
+                            vehicle.value = '';
+                        }
+                        vehicle.disabled = submit.disabled = !group;
+                    }
+
+                    showVehicles(false);
+                    customer.addEventListener('change', () => showVehicles(true));
+                })();
+            </script>
         <?php endif; ?>
     </div>
 </div>

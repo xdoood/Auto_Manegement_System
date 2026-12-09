@@ -7,7 +7,7 @@ define('BASE_PATH', dirname(__DIR__));
 define('DATA_PATH', BASE_PATH . '/data');
 
 // Project URL. Change this if you rename the project folder.
-define('APP_URL', '/Auto_Manegement_System');
+define('APP_URL', '/Auto_Manegement_System_Copy');
 
 // ---- Session cookie security -------------------------------------------
 // Must run BEFORE session_start().
