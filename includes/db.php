@@ -143,6 +143,22 @@ function db_transaction(callable $action, $readCommitted = false)
     }
 }
 
+function db_create_customer_car($ownerId, $form)
+{
+    return db_transaction(function () use ($ownerId, $form) {
+        $owner = db_one('SELECT role, status FROM users WHERE id = ? FOR UPDATE', [$ownerId]);
+        if (!$owner || $owner['role'] !== 'customer' || $owner['status'] !== 'active') {
+            throw new RuntimeException('An active customer account is required to add a car.');
+        }
+
+        db_run('INSERT INTO cars (owner_id, brand, model, `year`, plate_number, color)
+                VALUES (?, ?, ?, ?, ?, ?)', [
+            $ownerId, $form['brand'], $form['model'], (int)$form['year'],
+            $form['plate_number'], $form['color'],
+        ]);
+    });
+}
+
 function db_get_user($id)
 {
     return db_one('SELECT id, username, name, email, phone, role, status FROM users WHERE id = ?', [$id]);

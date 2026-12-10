@@ -22,8 +22,13 @@ $pageTitle = 'My Cars';
 require '../includes/header.php';
 ?>
 
-<h3 class="mb-1">My Cars</h3>
-<p class="text-muted">Vehicles registered to <?= e($user['name']) ?>.</p>
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+    <div>
+        <h3 class="mb-1">My Cars</h3>
+        <p class="text-muted">Vehicles registered to <?= e($user['name']) ?>.</p>
+    </div>
+    <a class="btn btn-brand btn-sm" href="<?= e(url('cars/create.php')) ?>">Add Car</a>
+</div>
 
 <?php if (!$cars): ?>
     <div class="alert alert-info">

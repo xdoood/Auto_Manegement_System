@@ -177,6 +177,7 @@ require '../includes/header.php';
 
                 <?php if (!$myCars): ?>
                     <p class="text-soft mb-0">You have no vehicles registered yet.</p>
+                    <a class="btn btn-brand btn-sm mt-2" href="<?= e(url('cars/create.php')) ?>">Add Car</a>
                 <?php else: ?>
                     <ul class="list-unstyled mb-0">
                         <?php foreach ($carReminders as $reminder): ?>
