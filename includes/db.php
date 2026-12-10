@@ -1,5 +1,10 @@
 <?php
 
+/**
+ * Open or reuse the application's PDO connection.
+ *
+ * @return PDO Shared connection.
+ */
 function db()
 {
     static $pdo;
@@ -13,6 +18,13 @@ function db()
     return $pdo;
 }
 
+/**
+ * Execute a prepared query and fetch all result rows.
+ *
+ * @param string $sql SQL with placeholders.
+ * @param array $params Bound parameter values.
+ * @return array Associative result rows.
+ */
 function db_all($sql, $params = [])
 {
     $stmt = db()->prepare($sql);
@@ -20,6 +32,13 @@ function db_all($sql, $params = [])
     return $stmt->fetchAll();
 }
 
+/**
+ * Execute a prepared query and fetch its first result row.
+ *
+ * @param string $sql SQL with placeholders.
+ * @param array $params Bound parameter values.
+ * @return array|null First associative row, if present.
+ */
 function db_one($sql, $params = [])
 {
     $stmt = db()->prepare($sql);
@@ -28,6 +47,13 @@ function db_one($sql, $params = [])
     return $row === false ? null : $row;
 }
 
+/**
+ * Prepare and execute a SQL statement.
+ *
+ * @param string $sql SQL with placeholders.
+ * @param array $params Bound parameter values.
+ * @return PDOStatement Executed statement.
+ */
 function db_run($sql, $params = [])
 {
     $stmt = db()->prepare($sql);
@@ -35,12 +61,20 @@ function db_run($sql, $params = [])
     return $stmt;
 }
 
+/**
+ * Apply signed stock deltas and record each movement in the ledger.
+ *
+ * @param array $changes Movement details with item IDs and signed deltas.
+ * @return array Success flag, errors, and movement IDs.
+ */
 function apply_stock_changes($changes)
 {
     $pdo = db();
+    // Reuse the caller's transaction when stock is part of a larger operation.
     $owned = !$pdo->inTransaction();
     if ($owned) $pdo->beginTransaction();
     try {
+        // Lock all affected inventory rows before applying any deltas.
         $ids = [];
         foreach ($changes as $change) $ids[(int)$change['item_id']] = true;
         $items = [];
@@ -50,6 +84,7 @@ function apply_stock_changes($changes)
             if (!$item || $item['status'] === 'archived') throw new RuntimeException('Stock item is missing or archived.');
             $items[$itemId] = $item;
         }
+        // Use movement keys to detect duplicate writes before updating stock.
         $keyCheck = $pdo->prepare('SELECT id FROM stock_movements WHERE `key` = ?');
         $insert = $pdo->prepare('INSERT INTO stock_movements (`key`,type,item_id,item_name,quantity,quantity_before,quantity_after,reference_type,reference_id,user_id,`date`,created_at,note,requisition_id,purchase_order_id,job_order_id,report_id,issue_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
         $update = $pdo->prepare('UPDATE inventory SET quantity = ? WHERE id = ?');
@@ -57,6 +92,7 @@ function apply_stock_changes($changes)
         foreach ($changes as $change) {
             $itemId=(int)$change['item_id']; $delta=(int)$change['quantity']; $key=(string)($change['key'] ?? ($change['type'].':'.$itemId.':'.uniqid()));
             $keyCheck->execute([$key]); if ($keyCheck->fetch()) throw new RuntimeException('Duplicate stock movement key.');
+            // Calculate each delta from the balance updated by earlier movements in this batch.
             $before=(int)$items[$itemId]['quantity']; $after=$before+$delta;
             if ($after < 0) throw new RuntimeException('Stock cannot become negative.');
             $insert->execute([$key,$change['type'],$itemId,$items[$itemId]['name'],$delta,$before,$after,$change['reference_type'] ?? '',$change['reference_id'] ?? null,$change['user_id'] ?? null,date('Y-m-d'),date('Y-m-d H:i:s'),$change['note'] ?? '',$change['requisition_id'] ?? null,$change['purchase_order_id'] ?? null,$change['job_order_id'] ?? null,$change['report_id'] ?? null,$change['issue_id'] ?? null]);
@@ -67,14 +103,49 @@ function apply_stock_changes($changes)
     } catch (Throwable $e) { if ($owned && $pdo->inTransaction()) $pdo->rollBack(); return ['ok'=>false,'errors'=>[$e->getMessage()],'movement_ids'=>[]]; }
 }
 
+/**
+ * Load all users ordered by ID.
+ *
+ * @return array User rows.
+ */
 function get_users() { return db_all('SELECT * FROM users ORDER BY id'); }
+/**
+ * Load all vehicles ordered by ID.
+ *
+ * @return array Vehicle rows.
+ */
 function get_cars() { return db_all('SELECT * FROM cars ORDER BY id'); }
+/**
+ * Load inventory items ordered by ID.
+ *
+ * @return array Inventory rows.
+ */
 function get_inventory() { return db_all('SELECT * FROM inventory ORDER BY id'); }
+/**
+ * Load job orders ordered by ID.
+ *
+ * @return array Job order rows.
+ */
 function get_job_orders() { return db_all('SELECT * FROM job_orders ORDER BY id'); }
+/**
+ * Load financial records ordered by ID.
+ *
+ * @return array Financial rows.
+ */
 function get_financials() { return db_all('SELECT * FROM financials ORDER BY id'); }
 
+/**
+ * Load stock ledger entries ordered by ID.
+ *
+ * @return array Stock movement rows.
+ */
 function get_movements() { return db_all('SELECT * FROM stock_movements ORDER BY id'); }
 
+/**
+ * Load technical reports with their spare parts.
+ *
+ * @return array Reports with nested spare part rows.
+ */
 function get_reports()
 {
     $rows = db_all('SELECT r.* FROM reports r ORDER BY r.id');
@@ -84,6 +155,11 @@ function get_reports()
     return $rows;
 }
 
+/**
+ * Load requisitions with their items and decision history.
+ *
+ * @return array Requisitions with nested item and history rows.
+ */
 function get_requisitions()
 {
     $rows = db_all('SELECT * FROM purchase_requisitions ORDER BY id');
@@ -94,6 +170,11 @@ function get_requisitions()
     return $rows;
 }
 
+/**
+ * Load purchase orders with their line items.
+ *
+ * @return array Orders with nested item rows.
+ */
 function get_purchase_orders()
 {
     $rows = db_all('SELECT * FROM purchase_orders ORDER BY id');
@@ -103,9 +184,15 @@ function get_purchase_orders()
     return $rows;
 }
 
+/**
+ * Load approval requests with their stock adjustment payloads.
+ *
+ * @return array Approval rows with quantity payloads.
+ */
 function get_approvals()
 {
     $rows = db_all('SELECT * FROM approvals ORDER BY id');
+    // Expose the quantity columns together for callers that read the approval payload.
     foreach ($rows as &$row) {
         $row['payload'] = ['quantity' => $row['quantity'], 'quantity_at_request' => $row['quantity_at_request']];
     }
@@ -114,6 +201,13 @@ function get_approvals()
 
 // Each action owns its transaction. Validation failures carry their existing
 // form message, while database errors use the page's generic save message.
+/**
+ * Run a callback in a transaction and handle operation or database failures.
+ *
+ * @param callable $action Operation to run.
+ * @param bool $readCommitted Whether to use READ COMMITTED isolation.
+ * @return array Success flag and callback value, or a failure with a message when available.
+ */
 function db_transaction(callable $action, $readCommitted = false)
 {
     $started = false;
@@ -129,6 +223,7 @@ function db_transaction(callable $action, $readCommitted = false)
         $pdo->commit();
         return ['ok' => true, 'value' => $value];
     } catch (Throwable $e) {
+        // Roll back only after this wrapper has successfully started a transaction.
         if ($started && $pdo->inTransaction()) {
             $pdo->rollBack();
         }
@@ -143,9 +238,22 @@ function db_transaction(callable $action, $readCommitted = false)
     }
 }
 
+/**
+ * Register a vehicle to an active customer.
+ *
+ * @param int $ownerId Customer account ID.
+ * @param array $form Validated vehicle fields.
+ * @return array Transaction result.
+ */
 function db_create_customer_car($ownerId, $form)
 {
+    /**
+     * Insert the car while the customer row is locked.
+     *
+     * @return void
+     */
     return db_transaction(function () use ($ownerId, $form) {
+        // Lock the account while rechecking customer access for the insert.
         $owner = db_one('SELECT role, status FROM users WHERE id = ? FOR UPDATE', [$ownerId]);
         if (!$owner || $owner['role'] !== 'customer' || $owner['status'] !== 'active') {
             throw new RuntimeException('An active customer account is required to add a car.');
@@ -159,11 +267,25 @@ function db_create_customer_car($ownerId, $form)
     });
 }
 
+/**
+ * Look up an account's profile, role, and status.
+ *
+ * @param int|string $id User ID.
+ * @return array|null Account fields, if found.
+ */
 function db_get_user($id)
 {
     return db_one('SELECT id, username, name, email, phone, role, status FROM users WHERE id = ?', [$id]);
 }
 
+/**
+ * Insert a new active user.
+ *
+ * @param array $form Validated account fields.
+ * @param string $passwordHash Password hash.
+ * @param string $role Role key.
+ * @return void
+ */
 function db_insert_user($form, $passwordHash, $role)
 {
     db_run('INSERT INTO users (username, name, email, phone, age, gender, password, role, status)
@@ -173,17 +295,31 @@ function db_insert_user($form, $passwordHash, $role)
     ]);
 }
 
+/**
+ * Map a duplicate account key error to its form field.
+ *
+ * @param PDOException $exception Database exception.
+ * @return string|null Username or email field, or null for other database errors.
+ */
 function db_user_duplicate_field(PDOException $exception)
 {
     if ((int)($exception->errorInfo[1] ?? 0) !== 1062) {
         return null;
     }
 
+    // Read the key name from MySQL's duplicate-key message to identify the field.
     $message = (string)($exception->errorInfo[2] ?? '');
     $key = substr($message, strrpos($message, ' ') + 1);
     return strpos($key, 'username') !== false ? 'username' : 'email';
 }
 
+/**
+ * Insert a self-registered account with the customer role.
+ *
+ * @param array $form Validated registration fields.
+ * @param string $passwordHash Password hash.
+ * @return array Success flag and failing field on error.
+ */
 function db_register_customer($form, $passwordHash)
 {
     try {
@@ -199,6 +335,12 @@ function db_register_customer($form, $passwordHash)
     }
 }
 
+/**
+ * Require a current active administrator row or throw an error.
+ *
+ * @param array|null $admin Locked administrator row.
+ * @return void
+ */
 function db_require_active_admin($admin)
 {
     if (!$admin || $admin['role'] !== 'admin' || $admin['status'] !== 'active') {
@@ -206,9 +348,23 @@ function db_require_active_admin($admin)
     }
 }
 
+/**
+ * Create an account as an active administrator.
+ *
+ * @param array $form Validated account fields.
+ * @param string $passwordHash Password hash.
+ * @param int $adminId Acting administrator ID.
+ * @return array Transaction result with a duplicate field or null as its success value.
+ */
 function db_create_user($form, $passwordHash, $adminId)
 {
+    /**
+     * Check the administrator and insert the account.
+     *
+     * @return string|null Duplicate field name or null.
+     */
     return db_transaction(function () use ($form, $passwordHash, $adminId) {
+        // Hold the administrator row lock through the permission check and insert.
         $admin = db_one('SELECT role, status FROM users WHERE id = ? FOR UPDATE', [$adminId]);
         db_require_active_admin($admin);
 
@@ -226,9 +382,24 @@ function db_create_user($form, $passwordHash, $adminId)
     });
 }
 
+/**
+ * Update another account or the administrator's own profile.
+ *
+ * @param int $id Target user ID.
+ * @param array $form Validated account changes.
+ * @param string|null $passwordHash New password hash, if supplied.
+ * @param int $adminId Acting administrator ID.
+ * @return array Transaction result with a duplicate field or null as its success value.
+ */
 function db_edit_user($id, $form, $passwordHash, $adminId)
 {
+    /**
+     * Check the administrator and update the locked account.
+     *
+     * @return string|null Duplicate field name or null.
+     */
     return db_transaction(function () use ($id, $form, $passwordHash, $adminId) {
+        // Lock the actor and target in ID order before checking permissions.
         $lockedUsers = array_column(db_all(
             'SELECT id, role, status FROM users WHERE id IN (?, ?) ORDER BY id FOR UPDATE',
             [$id, $adminId]
@@ -238,10 +409,12 @@ function db_edit_user($id, $form, $passwordHash, $adminId)
         if (!isset($lockedUsers[$id])) {
             throw new RuntimeException('User not found.');
         }
+        // Keep the acting administrator's own account active with its admin role.
         if ($id === $adminId && ($form['role'] !== 'admin' || $form['status'] !== 'active')) {
             throw new RuntimeException('Your own account must stay active with the Admin role.');
         }
 
+        // Use the existing password hash when the caller supplies no replacement.
         try {
             db_run('UPDATE users SET name = ?, email = ?, phone = ?, role = ?, status = ?,
                     password = COALESCE(?, password) WHERE id = ?', [
@@ -260,6 +433,12 @@ function db_edit_user($id, $form, $passwordHash, $adminId)
     });
 }
 
+/**
+ * Save a contact form submission with its timestamp.
+ *
+ * @param array $form Contact form fields.
+ * @return bool Whether the message was saved.
+ */
 function db_save_contact_message($form)
 {
     try {
@@ -273,11 +452,25 @@ function db_save_contact_message($form)
     }
 }
 
+/**
+ * Replace a user's password hash.
+ *
+ * @param int $id User ID.
+ * @param string $hash New password hash.
+ * @return bool Whether a row changed.
+ */
 function db_update_password($id, $hash)
 {
     return db_run('UPDATE users SET password = ? WHERE id = ?', [$hash, $id])->rowCount() > 0;
 }
 
+/**
+ * Save profile details when the email is available.
+ *
+ * @param int $id User ID.
+ * @param array $form Validated profile fields.
+ * @return string updated, unchanged, or email_taken result code.
+ */
 function db_update_profile($id, $form)
 {
     if (db_one('SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id <> ?', [$form['email'], $id])) {
@@ -289,14 +482,31 @@ function db_update_profile($id, $form)
     return $result->rowCount() > 0 ? 'updated' : 'unchanged';
 }
 
+/**
+ * Set the vehicle's maintenance interval.
+ *
+ * @param int $id Vehicle ID.
+ * @param int|null $months Service interval in months.
+ * @return bool Whether the vehicle exists.
+ */
 function db_update_service_interval($id, $months)
 {
     $result = db_run('UPDATE cars SET service_interval_months = ? WHERE id = ?', [$months, $id]);
+    // An update to the existing interval can report zero changed rows.
     return $result->rowCount() > 0 || db_one('SELECT id FROM cars WHERE id = ?', [$id]) !== null;
 }
 
+/**
+ * Record a pending stock adjustment and its starting quantity.
+ *
+ * @param int $userId Requester ID.
+ * @param array $item Inventory row.
+ * @param array $form Request description and target quantity.
+ * @return int New approval request ID.
+ */
 function db_create_stock_adjustment_request($userId, $item, $form)
 {
+    // Save the current quantity as an audit snapshot alongside the requested target.
     db_run('INSERT INTO approvals (requester_id, action_type, related_type, related_id, description,
         quantity, quantity_at_request, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
         $userId, 'stock_adjustment', 'inventory_item', (int)$item['id'], $form['description'],
@@ -305,9 +515,22 @@ function db_create_stock_adjustment_request($userId, $item, $form)
     return (int)db()->lastInsertId();
 }
 
+/**
+ * Cancel a pending stock request on behalf of its requester.
+ *
+ * @param int $id Approval request ID.
+ * @param int $userId Requester ID.
+ * @return array Transaction result with a boolean cancellation value.
+ */
 function db_cancel_stock_adjustment_request($id, $userId)
 {
+    /**
+     * Cancel the request if it is still pending and belongs to the requester.
+     *
+     * @return bool Whether the request was cancelled.
+     */
     return db_transaction(function () use ($id, $userId) {
+        // Allow only the requester to cancel while the locked request is still pending.
         $approval = db_one('SELECT requester_id, status FROM approvals WHERE id = ? FOR UPDATE', [$id]);
         if (!$approval || (int)$approval['requester_id'] !== $userId || $approval['status'] !== 'Pending') {
             return false;
@@ -319,9 +542,24 @@ function db_cancel_stock_adjustment_request($id, $userId)
     });
 }
 
+/**
+ * Reject a request or apply its target quantity and record approval.
+ *
+ * @param int $id Approval request ID.
+ * @param int $userId Deciding user ID.
+ * @param string $action Decision action.
+ * @param string $note Decision note.
+ * @return array Transaction result.
+ */
 function db_decide_stock_adjustment_request($id, $userId, $action, $note)
 {
+    /**
+     * Record the decision and any stock adjustment together.
+     *
+     * @return void
+     */
     return db_transaction(function () use ($id, $userId, $action, $note) {
+        // Lock the pending request before deciding it once.
         $approval = db_one('SELECT * FROM approvals WHERE id = ? FOR UPDATE', [$id]);
         if (!$approval || $approval['status'] !== 'Pending') {
             throw new RuntimeException($action === 'reject'
@@ -340,6 +578,7 @@ function db_decide_stock_adjustment_request($id, $userId, $action, $note)
             throw new RuntimeException('Unknown approval type.');
         }
 
+        // Lock the item so the adjustment uses the current balance.
         $item = db_one('SELECT * FROM inventory WHERE id = ? FOR UPDATE', [(int)$approval['related_id']]);
         if (!$item || $item['status'] === 'archived') {
             throw new RuntimeException('The inventory item is missing or archived.');
@@ -351,11 +590,13 @@ function db_decide_stock_adjustment_request($id, $userId, $action, $note)
         }
 
         $before = (int)$item['quantity'];
+        // Tie the movement key to the approval ID to detect duplicate execution.
         $key = 'adjust:approval:' . $id;
         if (db_one('SELECT id FROM stock_movements WHERE `key` = ?', [$key])) {
             throw new RuntimeException('This request has already created a stock movement.');
         }
 
+        // Record the signed delta, update the balance, and mark the approval executed together.
         db_run('INSERT INTO stock_movements (`key`, type, item_id, item_name, quantity, quantity_before, quantity_after,
             reference_type, reference_id, user_id, `date`, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
             $key, 'adjustment', $item['id'], $item['name'], $target - $before, $before, $target,
@@ -368,14 +609,28 @@ function db_decide_stock_adjustment_request($id, $userId, $action, $note)
     });
 }
 
+/**
+ * Create an inventory item and record any opening stock.
+ *
+ * @param array $item Validated inventory fields.
+ * @param int $openingQuantity Opening quantity.
+ * @param int $userId Acting user ID.
+ * @return array Transaction result.
+ */
 function db_create_inventory_item($item, $openingQuantity, $userId)
 {
+    /**
+     * Create the item and its opening movement together.
+     *
+     * @return void
+     */
     return db_transaction(function () use ($item, $openingQuantity, $userId) {
         db_run('INSERT INTO inventory (name, description, quantity, unit_price, min_stock, status)
             VALUES (?, ?, ?, ?, ?, ?)',
             [$item['name'], $item['description'], 0, $item['unit_price'], $item['min_stock'], 'active']);
         $id = (int)db()->lastInsertId();
 
+        // Record opening stock as a ledger movement before setting the first balance.
         if ($openingQuantity > 0) {
             $lockedItem = db_one('SELECT name, status, quantity FROM inventory WHERE id = ? FOR UPDATE', [$id]);
             if (!$lockedItem || $lockedItem['status'] !== 'active') {
@@ -393,9 +648,25 @@ function db_create_inventory_item($item, $openingQuantity, $userId)
     });
 }
 
+/**
+ * Update an active item and record any permitted stock correction.
+ *
+ * @param int $id Inventory item ID.
+ * @param array $clean Validated item changes.
+ * @param string $original Stock quantity shown when the form opened.
+ * @param bool $isManager Whether the acting user is a manager.
+ * @param int $userId Acting user ID.
+ * @return array Transaction result.
+ */
 function db_edit_inventory_item($id, $clean, $original, $isManager, $userId)
 {
+    /**
+     * Save the item and apply any authorized stock correction.
+     *
+     * @return void
+     */
     return db_transaction(function () use ($id, $clean, $original, $isManager, $userId) {
+        // Lock the stock row before comparing it with the quantity shown in the edit form.
         $fresh = db_one('SELECT * FROM inventory WHERE id = ? FOR UPDATE', [$id]);
 
         if (!$fresh) {
@@ -438,9 +709,22 @@ function db_edit_inventory_item($id, $clean, $original, $isManager, $userId)
     });
 }
 
+/**
+ * Archive an item once demand is cleared and write off remaining stock.
+ *
+ * @param int $id Inventory item ID.
+ * @param array $user Acting user with ID and role.
+ * @return array Transaction result.
+ */
 function db_archive_inventory_item($id, $user)
 {
+    /**
+     * Check open demand and archive the item with its write-off.
+     *
+     * @return void
+     */
     return db_transaction(function () use ($id, $user) {
+        // Hold the item lock while checking demand and writing off stock.
         $item = db_one('SELECT * FROM inventory WHERE id = ? FOR UPDATE', [$id]);
         if (!$item) {
             throw new RuntimeException('Item not found.');
@@ -450,10 +734,12 @@ function db_archive_inventory_item($id, $user)
         }
 
         $quantity = (int)$item['quantity'];
+        // Managers can archive only when the stock balance is already zero.
         if ($user['role'] === 'manager' && $quantity > 0) {
             throw new RuntimeException('A manager can only archive an item with zero stock.');
         }
 
+        // Use the issue ledger to find any active requisition with remaining demand.
         $open = db_one(
             "SELECT r.id FROM purchase_requisitions r
              JOIN requisition_items i ON i.requisition_id = r.id
@@ -469,6 +755,7 @@ function db_archive_inventory_item($id, $user)
             throw new RuntimeException('This item is still needed by requisition #' . $open['id'] . '.');
         }
 
+        // Check open order lines against issued quantities before allowing archival.
         $open = db_one(
             "SELECT o.id FROM purchase_orders o
              JOIN purchase_order_items i ON i.purchase_order_id = o.id
@@ -485,6 +772,7 @@ function db_archive_inventory_item($id, $user)
         }
 
         $now = date('Y-m-d H:i:s');
+        // Record the remaining balance as a write-off before zeroing it.
         if ($quantity > 0) {
             db_run('INSERT INTO stock_movements (type, item_id, item_name, quantity, quantity_before, quantity_after,
                 reference_type, reference_id, user_id, `date`, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
@@ -498,9 +786,21 @@ function db_archive_inventory_item($id, $user)
     });
 }
 
+/**
+ * Restore an archived item to active status.
+ *
+ * @param int $id Inventory item ID.
+ * @return array Transaction result.
+ */
 function db_restore_inventory_item($id)
 {
+    /**
+     * Restore the item after locking and checking its state.
+     *
+     * @return void
+     */
     return db_transaction(function () use ($id) {
+        // Lock the row while confirming that the item is still archived.
         $item = db_one('SELECT status FROM inventory WHERE id = ? FOR UPDATE', [$id]);
         if (!$item || $item['status'] !== 'archived') {
             throw new RuntimeException('The item could not be restored.');
@@ -510,9 +810,23 @@ function db_restore_inventory_item($id)
     });
 }
 
+/**
+ * Open a job for a customer's vehicle and optionally assign a technician.
+ *
+ * @param array $clean Validated job fields including customer and vehicle IDs.
+ * @param int|null $technicianId Optional technician ID.
+ * @param int $userId Creating user ID.
+ * @return array Transaction result containing the new job ID on success.
+ */
 function db_create_job_order($clean, $technicianId, $userId)
 {
+    /**
+     * Create the job after rechecking the related records.
+     *
+     * @return int New job order ID.
+     */
     return db_transaction(function () use ($clean, $technicianId, $userId) {
+        // Lock and recheck the customer, vehicle ownership, and optional technician before creating the job.
         $customer = db_one('SELECT role, status FROM users WHERE id = ? FOR UPDATE', [$clean['customer_id']]);
         $car = db_one('SELECT owner_id FROM cars WHERE id = ? FOR UPDATE', [$clean['car_id']]);
         $technician = $technicianId
@@ -536,9 +850,23 @@ function db_create_job_order($clean, $technicianId, $userId)
     });
 }
 
+/**
+ * Assign or reassign an open or assigned job to an active technician.
+ *
+ * @param int $id Job order ID.
+ * @param int $technicianId Technician ID.
+ * @param int $userId Assigning user ID.
+ * @return array Transaction result with assigned, missing, or blocked as its success value.
+ */
 function db_assign_job_order($id, $technicianId, $userId)
 {
+    /**
+     * Assign the locked job after checking it and the technician.
+     *
+     * @return string Assigned, missing, or blocked result code.
+     */
     return db_transaction(function () use ($id, $technicianId, $userId) {
+        // Lock the job to check whether its current status allows assignment.
         $job = db_one('SELECT status FROM job_orders WHERE id = ? FOR UPDATE', [$id]);
         if (!$job) {
             return 'missing';
@@ -558,9 +886,22 @@ function db_assign_job_order($id, $technicianId, $userId)
     });
 }
 
+/**
+ * Start an assigned job as its assigned technician.
+ *
+ * @param int $id Job order ID.
+ * @param int $technicianId Acting technician ID.
+ * @return array Transaction result with a boolean start value.
+ */
 function db_start_job_order($id, $technicianId)
 {
+    /**
+     * Start the job if the assigned technician still owns the assignment.
+     *
+     * @return bool Whether the job started.
+     */
     return db_transaction(function () use ($id, $technicianId) {
+        // Check the assigned technician and job state under the same lock as the transition.
         $job = db_one('SELECT status, technician_id FROM job_orders WHERE id = ? FOR UPDATE', [$id]);
         if (!$job || $job['status'] !== 'Assigned' || (int)$job['technician_id'] !== $technicianId) {
             return false;
@@ -571,13 +912,26 @@ function db_start_job_order($id, $technicianId)
     });
 }
 
+/**
+ * Complete an approved job once it has no pending requisition.
+ *
+ * @param int $id Job order ID.
+ * @param int $userId Completing user ID.
+ * @return array Transaction result with true, false, or pending_requisition as its value.
+ */
 function db_complete_job_order($id, $userId)
 {
+    /**
+     * Complete the job if its status and requisitions allow it.
+     *
+     * @return bool|string Completion outcome or pending_requisition.
+     */
     return db_transaction(function () use ($id, $userId) {
         $job = db_one('SELECT status FROM job_orders WHERE id = ? FOR UPDATE', [$id]);
         if (!$job || $job['status'] !== 'Approved') {
             return false;
         }
+        // Block job completion while a linked requisition awaits a decision.
         $pendingRequisition = db_one('SELECT id FROM purchase_requisitions
             WHERE job_order_id = ? AND status = ? LIMIT 1 FOR UPDATE', [$id, 'Pending']);
         if ($pendingRequisition) {
@@ -589,13 +943,29 @@ function db_complete_job_order($id, $userId)
     });
 }
 
+/**
+ * Approve a submitted report or return it and its job for corrections.
+ *
+ * @param int $id Job order ID.
+ * @param int $reportId Report ID.
+ * @param int $userId Reviewer ID.
+ * @param bool $approve Whether to approve the report.
+ * @param string $notes Review notes.
+ * @return array Transaction result with a boolean review value.
+ */
 function db_review_job_report($id, $reportId, $userId, $approve, $notes)
 {
+    /**
+     * Update the job and report review states together.
+     *
+     * @return bool Whether the review was recorded.
+     */
     return db_transaction(function () use ($id, $reportId, $userId, $approve, $notes) {
         $job = db_one('SELECT status, approved_at FROM job_orders WHERE id = ? FOR UPDATE', [$id]);
         if (!$job || $job['status'] !== 'Waiting for Engineer Review') {
             return false;
         }
+        // Confirm that the report belongs to the locked job before updating both review states.
         $report = db_one('SELECT id FROM reports WHERE id = ? AND job_order_id = ? FOR UPDATE', [$reportId, $id]);
         if (!$report) {
             return false;
@@ -610,11 +980,23 @@ function db_review_job_report($id, $reportId, $userId, $approve, $notes)
     });
 }
 
+/**
+ * Lock and fetch the latest report for a job inside a transaction.
+ *
+ * @param int $jobId Job order ID.
+ * @return array|null Latest report, if present.
+ */
 function db_locked_job_report($jobId)
 {
     return db_one('SELECT * FROM reports WHERE job_order_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE', [$jobId]);
 }
 
+/**
+ * Lock and fetch a report's first requisition and its items.
+ *
+ * @param int $reportId Technical report ID.
+ * @return array|null Requisition with items, if present.
+ */
 function db_locked_report_requisition($reportId)
 {
     $requisition = db_one('SELECT * FROM purchase_requisitions WHERE report_id = ? ORDER BY id LIMIT 1 FOR UPDATE',
@@ -625,6 +1007,14 @@ function db_locked_report_requisition($reportId)
     return $requisition;
 }
 
+/**
+ * Reject revisions when parts were issued or an open purchase order exists.
+ *
+ * @param int $id Locked requisition ID.
+ * @param string $issuedError Error message to use when parts were issued.
+ * @param string $orderError Error message to use when an order is open.
+ * @return void
+ */
 function db_check_job_requisition($id, $issuedError, $orderError)
 {
     $orders = db_all('SELECT status FROM purchase_orders WHERE requisition_id = ? FOR UPDATE', [$id]);
@@ -641,6 +1031,12 @@ function db_check_job_requisition($id, $issuedError, $orderError)
     }
 }
 
+/**
+ * Save a snapshot of a requisition decision if it has not been recorded.
+ *
+ * @param array $requisition Requisition with its locked item rows.
+ * @return void
+ */
 function db_record_requisition_decision($requisition)
 {
     if (empty($requisition['decided_by']) && empty($requisition['decided_at'])
@@ -648,6 +1044,7 @@ function db_record_requisition_decision($requisition)
         return;
     }
 
+    // Skip the snapshot if the current revision and decision timestamp were already recorded.
     $last = db_one('SELECT revision, decided_at FROM requisition_history WHERE requisition_id = ?
         ORDER BY revision DESC, id DESC LIMIT 1 FOR UPDATE', [$requisition['id']]);
     if ($last && (int)$last['revision'] === (int)$requisition['revision']
@@ -668,6 +1065,19 @@ function db_record_requisition_decision($requisition)
     ]);
 }
 
+/**
+ * Synchronize a report's requisition with the parts on its current revision.
+ *
+ * @param int $jobId Job order ID.
+ * @param int $reportId Technical report ID.
+ * @param int $userId Requesting user ID.
+ * @param array $parts Current requested parts.
+ * @param int $revision Report revision number.
+ * @param bool $reportChanged Whether the report contents changed.
+ * @param string $now Write timestamp.
+ * @param array|null $requisition Existing locked requisition with items, if present.
+ * @return void
+ */
 function db_save_report_requisition($jobId, $reportId, $userId, $parts, $revision, $reportChanged, $now, $requisition)
 {
     if (!$requisition) {
@@ -681,12 +1091,14 @@ function db_save_report_requisition($jobId, $reportId, $userId, $parts, $revisio
         $id = (int)db()->lastInsertId();
     } else {
         $id = (int)$requisition['id'];
+        // Keep the current lines when this submission already matches the requisition revision.
         if ($requisition['items'] == $parts
             && ((!$reportChanged && $requisition['status'] === 'Pending')
                 || (int)$requisition['source_report_revision'] === $revision)) {
             return;
         }
 
+        // Save the prior decision before replacing its lines and resetting the requisition.
         db_record_requisition_decision($requisition);
         db_run('DELETE FROM requisition_items WHERE requisition_id = ?', [$id]);
         if (!$parts) {
@@ -707,8 +1119,22 @@ function db_save_report_requisition($jobId, $reportId, $userId, $parts, $revisio
     }
 }
 
+/**
+ * Submit a report and synchronize its requisition atomically.
+ *
+ * @param int $jobId Job order ID.
+ * @param int $userId Submitting technician ID.
+ * @param array $clean Validated report fields.
+ * @param array $parts Requested part lines.
+ * @return array Transaction result containing the report ID and stock shortages on success.
+ */
 function db_submit_job_report($jobId, $userId, $clean, $parts)
 {
+    /**
+     * Write the report, its parts, and its requisition together.
+     *
+     * @return array Saved report ID and shortage messages.
+     */
     return db_transaction(function () use ($jobId, $userId, $clean, $parts) {
         $job = db_one('SELECT status, technician_id FROM job_orders WHERE id = ? FOR UPDATE', [$jobId]);
         if (!$job || $job['status'] !== 'In Progress' || (int)$job['technician_id'] !== $userId) {
@@ -723,6 +1149,7 @@ function db_submit_job_report($jobId, $userId, $clean, $parts)
                 'A purchase order already exists for this request, so it cannot be revised.');
         }
 
+        // Acquire inventory locks in numeric item order before looking for shortages.
         $stockById = [];
         $itemIds = array_column($parts, 'item_id');
         sort($itemIds, SORT_NUMERIC);
@@ -737,6 +1164,7 @@ function db_submit_job_report($jobId, $userId, $clean, $parts)
             $stockById[$itemId] = $item;
         }
 
+        // Use current inventory names and report shortfalls without issuing any stock.
         $shortages = [];
         foreach ($parts as &$part) {
             $item = $stockById[$part['item_id']];
@@ -755,6 +1183,7 @@ function db_submit_job_report($jobId, $userId, $clean, $parts)
 
         if ($report) {
             $reportId = (int)$report['id'];
+            // Increment the report revision only when the fields or parts changed.
             $oldParts = db_all('SELECT item_id, name, quantity FROM report_parts
                 WHERE report_id = ? ORDER BY id FOR UPDATE', [$reportId]);
             $changed = $oldParts != $parts;
@@ -786,8 +1215,21 @@ function db_submit_job_report($jobId, $userId, $clean, $parts)
     });
 }
 
+/**
+ * Return an approved job and its report for revision when purchasing permits it.
+ *
+ * @param int $id Job order ID.
+ * @param int $userId Reopening user ID.
+ * @param string $reason Reason for reopening.
+ * @return array Transaction result.
+ */
 function db_reopen_job_order($id, $userId, $reason)
 {
+    /**
+     * Reset the job, report, and requisition for revision.
+     *
+     * @return void
+     */
     return db_transaction(function () use ($id, $userId, $reason) {
         $job = db_one('SELECT status FROM job_orders WHERE id = ? FOR UPDATE', [$id]);
         if (!$job || $job['status'] !== 'Approved') {
@@ -798,6 +1240,7 @@ function db_reopen_job_order($id, $userId, $reason)
         $requisition = $report ? db_locked_report_requisition($report['id']) : null;
         $now = date('Y-m-d H:i:s');
 
+        // Verify that purchasing permits revision and preserve the prior decision before resetting it.
         if ($requisition) {
             db_check_job_requisition($requisition['id'],
                 'Parts have already been issued for this job, so the report can no longer be revised.',
@@ -817,18 +1260,36 @@ function db_reopen_job_order($id, $userId, $reason)
     });
 }
 
+/**
+ * Lock and fetch a requisition's line items.
+ *
+ * @param int $id Requisition ID.
+ * @return array Locked requisition item rows.
+ */
 function db_locked_requisition_items($id)
 {
     return db_all('SELECT item_id, name, quantity FROM requisition_items
         WHERE requisition_id = ? ORDER BY id FOR UPDATE', [$id]);
 }
 
+/**
+ * Lock and fetch a purchase order's line items.
+ *
+ * @param int $id Purchase order ID.
+ * @return array Locked purchase order item rows.
+ */
 function db_locked_purchase_order_items($id)
 {
     return db_all('SELECT item_id, name, quantity FROM purchase_order_items
         WHERE purchase_order_id = ? ORDER BY id FOR UPDATE', [$id]);
 }
 
+/**
+ * Lock the job linked to a requisition before locking the requisition.
+ *
+ * @param int $id Requisition ID.
+ * @return array|null Job ID and status, if found.
+ */
 function db_locked_requisition_job($id)
 {
     // Report revisions lock the job before the requisition.
@@ -836,6 +1297,12 @@ function db_locked_requisition_job($id)
         WHERE id = (SELECT job_order_id FROM purchase_requisitions WHERE id = ?) FOR UPDATE', [$id]);
 }
 
+/**
+ * Lock an order and its linked requisition in requisition-first order.
+ *
+ * @param int $id Purchase order ID.
+ * @return array Order and requisition rows, either of which may be null.
+ */
 function db_locked_order_and_requisition($id)
 {
     $link = db_one('SELECT requisition_id FROM purchase_orders WHERE id = ?', [$id]);
@@ -848,12 +1315,19 @@ function db_locked_order_and_requisition($id)
         ? db_one('SELECT * FROM purchase_requisitions WHERE id = ? FOR UPDATE', [$link['requisition_id']])
         : null;
     $order = db_one('SELECT * FROM purchase_orders WHERE id = ? FOR UPDATE', [$id]);
+    // Confirm the link still matches after acquiring both locks.
     if ($order && (int)$link['requisition_id'] !== (int)$order['requisition_id']) {
         throw new RuntimeException('The requisition linked to this order changed. Reload the order and try again.');
     }
     return [$order, $requisition];
 }
 
+/**
+ * Check for a pending or partially issued order while locking any match.
+ *
+ * @param int $requisitionId Requisition ID.
+ * @return bool Whether an open order exists.
+ */
 function db_has_open_purchase_order($requisitionId)
 {
     return db_one('SELECT id FROM purchase_orders
@@ -861,6 +1335,13 @@ function db_has_open_purchase_order($requisitionId)
         [$requisitionId, 'Pending', 'Partially Issued']) !== null;
 }
 
+/**
+ * Read issue movements linked to a requisition or the supplied purchase order.
+ *
+ * @param int $requisitionId Requisition ID.
+ * @param int|null $orderId Optional purchase order ID.
+ * @return array Matching stock ledger rows.
+ */
 function db_purchase_issue_movements($requisitionId, $orderId = null)
 {
     // With the parent rows locked, a committed read sees the latest issues
@@ -870,9 +1351,16 @@ function db_purchase_issue_movements($requisitionId, $orderId = null)
         ['issue', $requisitionId, $orderId]);
 }
 
+/**
+ * Lock each distinct inventory row in ascending ID order.
+ *
+ * @param array $itemIds Inventory item IDs.
+ * @return array Inventory rows or missing-row nulls keyed by item ID.
+ */
 function db_locked_purchase_inventory($itemIds)
 {
     $items = [];
+    // Use consistent lock order when multiple operations touch the same parts.
     sort($itemIds, SORT_NUMERIC);
     foreach (array_unique($itemIds) as $itemId) {
         $items[$itemId] = db_one('SELECT name, status, quantity FROM inventory WHERE id = ? FOR UPDATE', [$itemId]);
@@ -880,9 +1368,24 @@ function db_locked_purchase_inventory($itemIds)
     return $items;
 }
 
+/**
+ * Record a decision on a pending requisition after checking job and order state.
+ *
+ * @param int $id Requisition ID.
+ * @param int $userId Deciding user ID.
+ * @param string $status Target requisition status.
+ * @param string $note Decision note.
+ * @return array Transaction result with false for a missing requisition or true for a saved decision.
+ */
 function db_decide_requisition($id, $userId, $status, $note)
 {
+    /**
+     * Record a decision after rechecking the locked requisition.
+     *
+     * @return bool Whether a decision was recorded.
+     */
     return db_transaction(function () use ($id, $userId, $status, $note) {
+        // For approval, lock the job before the requisition and require the job to be approved.
         $job = $status === 'Approved' ? db_locked_requisition_job($id) : null;
         $requisition = db_one('SELECT status, job_order_id FROM purchase_requisitions WHERE id = ? FOR UPDATE', [$id]);
         if (!$requisition) {
@@ -906,8 +1409,20 @@ function db_decide_requisition($id, $userId, $status, $note)
     }, true);
 }
 
+/**
+ * Convert an approved requisition's remaining active lines to an order.
+ *
+ * @param int $id Requisition ID.
+ * @param int $userId Creating user ID.
+ * @return array Transaction result containing the new order ID on success.
+ */
 function db_create_purchase_order($id, $userId)
 {
+    /**
+     * Create the order and convert its source requisition together.
+     *
+     * @return int New order ID.
+     */
     return db_transaction(function () use ($id, $userId) {
         // The new order references the job as well as the requisition.
         $job = db_locked_requisition_job($id);
@@ -925,6 +1440,7 @@ function db_create_purchase_order($id, $userId)
             throw new RuntimeException('The purchase order could not be created.');
         }
 
+        // Order only unissued quantities for parts still available in the catalog.
         $items = db_locked_requisition_items($id);
         $movements = db_purchase_issue_movements($id);
         $inventory = db_locked_purchase_inventory(array_filter(array_column($items, 'item_id')));
@@ -957,8 +1473,21 @@ function db_create_purchase_order($id, $userId)
     }, true);
 }
 
+/**
+ * Cancel an open order and reopen its requisition if demand remains.
+ *
+ * @param int $id Purchase order ID.
+ * @param array $user Acting user with ID and role.
+ * @param string $reason Cancellation reason.
+ * @return array Transaction result indicating whether the requisition reopened.
+ */
 function db_cancel_purchase_order($id, $user, $reason)
 {
+    /**
+     * Cancel the order and release any remaining quantity back to the requisition.
+     *
+     * @return bool Whether the requisition reopened.
+     */
     return db_transaction(function () use ($id, $user, $reason) {
         [$order, $requisition] = db_locked_order_and_requisition($id);
         if (!$order) {
@@ -971,6 +1500,7 @@ function db_cancel_purchase_order($id, $user, $reason)
         if (!in_array($status, ['Pending', 'Partially Issued'], true)) {
             throw new RuntimeException('Only an open purchase order can be cancelled.');
         }
+        // Owners can cancel any open order, and managers can cancel pending orders only.
         if ($user['role'] !== 'owner' && ($user['role'] !== 'manager' || $status !== 'Pending')) {
             throw new RuntimeException('You are not allowed to cancel this purchase order.');
         }
@@ -985,6 +1515,7 @@ function db_cancel_purchase_order($id, $user, $reason)
         db_run('UPDATE purchase_orders SET status = ?, cancelled_at = ?, cancelled_by = ?, cancel_reason = ? WHERE id = ?',
             ['Cancelled', $now, $user['id'], $reason, $id]);
 
+        // Reopen the converted requisition only if the ledger shows outstanding demand.
         if (!$requisition || $requisition['status'] !== 'Converted') {
             return false;
         }
@@ -1003,8 +1534,22 @@ function db_cancel_purchase_order($id, $user, $reason)
     }, true);
 }
 
+/**
+ * Issue validated parts and update the order status from the ledger.
+ *
+ * @param int $id Purchase order ID.
+ * @param int $userId Issuing user ID.
+ * @param mixed $issueInput Submitted quantities keyed by item ID.
+ * @param mixed $snapshotInput Submitted already-issued quantities keyed by item ID.
+ * @return array Transaction result containing the updated order status on success.
+ */
 function db_issue_purchase_order($id, $userId, $issueInput, $snapshotInput)
 {
+    /**
+     * Write stock movements and update order status together.
+     *
+     * @return string Updated purchase order status.
+     */
     return db_transaction(function () use ($id, $userId, $issueInput, $snapshotInput) {
         [$order, $requisition] = db_locked_order_and_requisition($id);
         if (!$order) {
@@ -1081,6 +1626,7 @@ function db_issue_purchase_order($id, $userId, $issueInput, $snapshotInput)
                 continue;
             }
 
+            // Cap each issue by the remaining quantity on both the requisition and the order.
             $prIssued    = issued_for_requisition($movements, (int)$requisition['id'], $itemId);
             $prLine      = requisition_item($requisition, $itemId);
             $prApproved  = $prLine ? (int)($prLine['quantity'] ?? 0) : 0;
@@ -1138,6 +1684,7 @@ function db_issue_purchase_order($id, $userId, $issueInput, $snapshotInput)
             throw new RuntimeException('Enter at least one quantity to issue.');
         }
 
+        // Record all issues before recalculating the order status in the same transaction.
         $stockResult = apply_stock_changes($changes);
         if (!$stockResult['ok']) {
             error_log(implode(' ', $stockResult['errors']));

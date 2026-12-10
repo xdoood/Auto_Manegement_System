@@ -3,6 +3,7 @@
 // Shared top of every page: HTML head + navigation bar.
 // Set $pageTitle before including (optional).
 $pageTitle = $pageTitle ?? 'Workshop Management';
+// Use the signed-in account and area permissions to decide which navigation links to show.
 $navUser = current_user();
 ?>
 <!DOCTYPE html>
