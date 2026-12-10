@@ -6,6 +6,21 @@
 // Returns the logged-in user array, or null.
 function current_user()
 {
+    static $checked = false;
+    if (!$checked && isset($_SESSION['user'])) {
+        $checked = true;
+
+        // Apply account changes to existing sessions on their next request.
+        $account = db_get_user($_SESSION['user']['id']);
+        if (!$account || $account['status'] !== 'active') {
+            unset($_SESSION['user']);
+        } else {
+            $_SESSION['user']['name'] = $account['name'];
+            $_SESSION['user']['email'] = $account['email'];
+            $_SESSION['user']['role'] = $account['role'];
+        }
+    }
+
     return $_SESSION['user'] ?? null;
 }
 

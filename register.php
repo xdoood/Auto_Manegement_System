@@ -29,59 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $password = post_string('password');
     $confirm  = post_string('confirm_password');
 
-    // ---- Username ------------------------------------------------------
-    if (mb_strlen($form['username']) < 3) {
-        $errors['username'] = 'Username must be at least 3 characters.';
-    } elseif (mb_strlen($form['username']) > 20) {
-        $errors['username'] = 'Username must not be more than 20 characters.';
-    } elseif (!preg_match('/^[A-Za-z]+$/', $form['username'])) {
-        $errors['username'] = 'Username may contain letters only.';
-    }
-
-    // ---- Full name -----------------------------------------------------
-    if (mb_strlen($form['name']) <= 2) {
-        $errors['name'] = 'Full name must be more than 2 characters.';
-    } elseif (preg_match('/[0-9]/', $form['name'])) {
-        $errors['name'] = 'Full name must not contain numbers.';
-    }
-
-    // ---- Email ---------------------------------------------------------
-    if (!filter_var($form['email'], FILTER_VALIDATE_EMAIL)) {
-        $errors['email'] = 'Please enter a valid email address.';
-    }
-
-    // ---- Age -----------------------------------------------------------
-    if ($form['age'] === '' || !ctype_digit($form['age'])) {
-        $errors['age'] = 'Age must be a number.';
-    } elseif ((int)$form['age'] < 18) {
-        $errors['age'] = 'You must be 18 years or older to register.';
-    }
-
-    // ---- Gender --------------------------------------------------------
-    if (!in_array($form['gender'], ['male', 'female'], true)) {
-        $errors['gender'] = 'Please select a gender.';
-    }
-
-    // ---- Phone ---------------------------------------------------------
-    if (!preg_match('/^[0-9]{7,15}$/', $form['phone'])) {
-        $errors['phone'] = 'Phone must be 7 to 15 digits.';
-    }
-
-    // ---- Password ------------------------------------------------------
-    if (strlen($password) <= 6) {
-        $errors['password'] = 'Password must be more than 6 characters.';
-    } elseif (strlen($password) > 72) {
-        // Bcrypt only uses the first 72 bytes, so longer passwords are rejected.
-        $errors['password'] = 'Password must not be longer than 72 characters.';
-    } elseif (!preg_match('/[A-Z]/', $password)) {
-        $errors['password'] = 'Password must contain an uppercase letter.';
-    } elseif (!preg_match('/[a-z]/', $password)) {
-        $errors['password'] = 'Password must contain a lowercase letter.';
-    } elseif (!preg_match('/[0-9]/', $password)) {
-        $errors['password'] = 'Password must contain a number.';
-    } elseif (!preg_match('/[^A-Za-z0-9]/', $password)) {
-        $errors['password'] = 'Password must contain a special character.';
-    }
+    $errors = validate_user_registration($form, $password);
 
     // ---- Confirm password ----------------------------------------------
     if ($password !== $confirm) {

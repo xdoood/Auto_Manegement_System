@@ -94,9 +94,12 @@ require '../includes/header.php';
     <div class="card-body">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <h6 class="section-title mb-0">User List</h6>
-            <input type="search" class="form-control form-control-sm" style="max-width: 220px;"
-                   placeholder="Filter users..."
-                   data-filter-input="#userTable" aria-label="Filter users">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <input type="search" class="form-control form-control-sm" style="max-width: 220px;"
+                       placeholder="Filter users..."
+                       data-filter-input="#userTable" aria-label="Filter users">
+                <a class="btn btn-brand btn-sm" href="<?= e(url('users/create.php')) ?>">Add User</a>
+            </div>
         </div>
 
         <div class="table-responsive">
@@ -109,6 +112,7 @@ require '../includes/header.php';
                         <th>Email</th>
                         <th>Role</th>
                         <th>Status</th>
+                        <th>Actions</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -124,6 +128,10 @@ require '../includes/header.php';
                                     <?= e($row['status'] ?? 'active') ?>
                                 </span>
                             </td>
+                            <td>
+                                <a class="btn btn-outline-brand btn-sm"
+                                   href="<?= e(url('users/edit.php?id=' . $row['id'])) ?>">Edit</a>
+                            </td>
                         </tr>
                     <?php endforeach; ?>
                 </tbody>
@@ -131,9 +139,6 @@ require '../includes/header.php';
         </div>
 
         <p class="text-soft small d-none mt-3 mb-0" data-filter-empty>No matching users.</p>
-        <p class="stat-hint mt-3 mb-0">
-            Adding, editing and deleting users arrives in a later phase.
-        </p>
     </div>
 </div>
 

@@ -68,6 +68,79 @@ function post_string($key)
     return is_string($value) ? $value : '';
 }
 
+function validate_user_details($form)
+{
+    $errors = [];
+
+    if (mb_strlen($form['name']) <= 2) {
+        $errors['name'] = 'Full name must be more than 2 characters.';
+    } elseif (preg_match('/[0-9]/', $form['name'])) {
+        $errors['name'] = 'Full name must not contain numbers.';
+    }
+
+    if (!filter_var($form['email'], FILTER_VALIDATE_EMAIL)) {
+        $errors['email'] = 'Please enter a valid email address.';
+    }
+
+    if (!preg_match('/^[0-9]{7,15}$/', $form['phone'])) {
+        $errors['phone'] = 'Phone must be 7 to 15 digits.';
+    }
+
+    return $errors;
+}
+
+function user_password_error($password)
+{
+    if (strlen($password) <= 6) {
+        return 'Password must be more than 6 characters.';
+    } elseif (strlen($password) > 72) {
+        // Bcrypt only uses the first 72 bytes.
+        return 'Password must not be longer than 72 characters.';
+    } elseif (strpos($password, "\0") !== false) {
+        return 'Password must not contain null bytes.';
+    } elseif (!preg_match('/[A-Z]/', $password)) {
+        return 'Password must contain an uppercase letter.';
+    } elseif (!preg_match('/[a-z]/', $password)) {
+        return 'Password must contain a lowercase letter.';
+    } elseif (!preg_match('/[0-9]/', $password)) {
+        return 'Password must contain a number.';
+    } elseif (!preg_match('/[^A-Za-z0-9]/', $password)) {
+        return 'Password must contain a special character.';
+    }
+
+    return null;
+}
+
+function validate_user_registration($form, $password)
+{
+    $errors = validate_user_details($form);
+
+    if (mb_strlen($form['username']) < 3) {
+        $errors['username'] = 'Username must be at least 3 characters.';
+    } elseif (mb_strlen($form['username']) > 20) {
+        $errors['username'] = 'Username must not be more than 20 characters.';
+    } elseif (!preg_match('/^[A-Za-z]+$/', $form['username'])) {
+        $errors['username'] = 'Username may contain letters only.';
+    }
+
+    if ($form['age'] === '' || !ctype_digit($form['age'])) {
+        $errors['age'] = 'Age must be a number.';
+    } elseif ((int)$form['age'] < 18) {
+        $errors['age'] = 'You must be 18 years or older to register.';
+    }
+
+    if (!in_array($form['gender'], ['male', 'female'], true)) {
+        $errors['gender'] = 'Please select a gender.';
+    }
+
+    $passwordError = user_password_error($password);
+    if ($passwordError !== null) {
+        $errors['password'] = $passwordError;
+    }
+
+    return $errors;
+}
+
 // Find one record by its "id" field. Returns null when not found.
 function find_by_id($records, $id)
 {

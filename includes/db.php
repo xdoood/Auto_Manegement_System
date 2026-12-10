@@ -143,23 +143,105 @@ function db_transaction(callable $action, $readCommitted = false)
     }
 }
 
+function db_get_user($id)
+{
+    return db_one('SELECT id, username, name, email, phone, role, status FROM users WHERE id = ?', [$id]);
+}
+
+function db_insert_user($form, $passwordHash, $role)
+{
+    db_run('INSERT INTO users (username, name, email, phone, age, gender, password, role, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+        $form['username'], $form['name'], $form['email'], $form['phone'], (int)$form['age'],
+        $form['gender'], $passwordHash, $role, 'active',
+    ]);
+}
+
+function db_user_duplicate_field(PDOException $exception)
+{
+    if ((int)($exception->errorInfo[1] ?? 0) !== 1062) {
+        return null;
+    }
+
+    $message = (string)($exception->errorInfo[2] ?? '');
+    $key = substr($message, strrpos($message, ' ') + 1);
+    return strpos($key, 'username') !== false ? 'username' : 'email';
+}
+
 function db_register_customer($form, $passwordHash)
 {
     try {
-        db_run('INSERT INTO users (username, name, email, phone, age, gender, password, role, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-            $form['username'], $form['name'], $form['email'], $form['phone'], (int)$form['age'],
-            $form['gender'], $passwordHash, 'customer', 'active',
-        ]);
+        db_insert_user($form, $passwordHash, 'customer');
         return ['ok' => true];
     } catch (PDOException $exception) {
-        if ((int)($exception->errorInfo[1] ?? 0) === 1062) {
-            $duplicate = strtolower((string)($exception->errorInfo[2] ?? ''));
-            return ['ok' => false, 'field' => strpos($duplicate, 'username') !== false ? 'username' : 'email'];
+        $field = db_user_duplicate_field($exception);
+        if ($field !== null) {
+            return ['ok' => false, 'field' => $field];
         }
         error_log($exception->getMessage());
         return ['ok' => false, 'field' => 'general'];
     }
+}
+
+function db_require_active_admin($admin)
+{
+    if (!$admin || $admin['role'] !== 'admin' || $admin['status'] !== 'active') {
+        throw new RuntimeException('An active admin account is required to manage users.');
+    }
+}
+
+function db_create_user($form, $passwordHash, $adminId)
+{
+    return db_transaction(function () use ($form, $passwordHash, $adminId) {
+        $admin = db_one('SELECT role, status FROM users WHERE id = ? FOR UPDATE', [$adminId]);
+        db_require_active_admin($admin);
+
+        try {
+            db_insert_user($form, $passwordHash, $form['role']);
+        } catch (PDOException $exception) {
+            $field = db_user_duplicate_field($exception);
+            if ($field !== null) {
+                return $field;
+            }
+            throw $exception;
+        }
+
+        return null;
+    });
+}
+
+function db_edit_user($id, $form, $passwordHash, $adminId)
+{
+    return db_transaction(function () use ($id, $form, $passwordHash, $adminId) {
+        $lockedUsers = array_column(db_all(
+            'SELECT id, role, status FROM users WHERE id IN (?, ?) ORDER BY id FOR UPDATE',
+            [$id, $adminId]
+        ), null, 'id');
+        db_require_active_admin($lockedUsers[$adminId] ?? null);
+
+        if (!isset($lockedUsers[$id])) {
+            throw new RuntimeException('User not found.');
+        }
+        if ($id === $adminId && ($form['role'] !== 'admin' || $form['status'] !== 'active')) {
+            throw new RuntimeException('Your own account must stay active with the Admin role.');
+        }
+
+        try {
+            db_run('UPDATE users SET name = ?, email = ?, phone = ?, role = ?, status = ?,
+                    password = COALESCE(?, password) WHERE id = ?', [
+                $form['name'], $form['email'], $form['phone'], $form['role'], $form['status'],
+                $passwordHash, $id,
+            ]);
+        } catch (PDOException $exception) {
+            $field = db_user_duplicate_field($exception);
+            if ($field !== null) {
+                return $field;
+            }
+            throw $exception;
+        }
+
+        return null;
+    });
 }
 
 function db_save_contact_message($form)

@@ -36,13 +36,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($current === '') {
             $errors['password'] = 'Enter your current password.';
         } elseif (!password_verify($current, $me['password'])) {
-            $errors['password'] = 'Your current password is not correct.';
+            $errors['password'] = 'Your current password iorrects not c.';
         } elseif (strlen($new) <= 6) {
             $errors['password'] = 'New password must be more than 6 characters.';
         } elseif (strlen($new) > 72) {
             $errors['password'] = 'New password must not be longer than 72 characters.';
-        } elseif (!preg_match('/[A-Z]/', $new) || !preg_match('/[a-z]/', $new)
-                  || !preg_match('/[0-9]/', $new) || !preg_match('/[^A-Za-z0-9]/', $new)) {
+        } elseif (
+            !preg_match('/[A-Z]/', $new) || !preg_match('/[a-z]/', $new)
+            || !preg_match('/[0-9]/', $new) || !preg_match('/[^A-Za-z0-9]/', $new)
+        ) {
             $errors['password'] = 'New password needs uppercase, lowercase, a number and a special character.';
         } elseif ($new !== $confirm) {
             $errors['password'] = 'Passwords do not match.';
@@ -171,20 +173,20 @@ require '../includes/header.php';
                         <div class="col-12">
                             <label class="form-label">Full Name</label>
                             <input type="text" name="name" class="form-control"
-                                   value="<?= e($form['name'] ?? $me['name']) ?>"
-                                   <?= $canEdit ? '' : 'disabled' ?>>
+                                value="<?= e($form['name'] ?? $me['name']) ?>"
+                                <?= $canEdit ? '' : 'disabled' ?>>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label">Email</label>
                             <input type="email" name="email" class="form-control"
-                                   value="<?= e($form['email'] ?? $me['email']) ?>"
-                                   <?= $canEdit ? '' : 'disabled' ?>>
+                                value="<?= e($form['email'] ?? $me['email']) ?>"
+                                <?= $canEdit ? '' : 'disabled' ?>>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label">Phone</label>
                             <input type="text" name="phone" class="form-control"
-                                   value="<?= e($form['phone'] ?? $me['phone']) ?>"
-                                   <?= $canEdit ? '' : 'disabled' ?>>
+                                value="<?= e($form['phone'] ?? $me['phone']) ?>"
+                                <?= $canEdit ? '' : 'disabled' ?>>
                         </div>
                     </div>
 
@@ -216,7 +218,7 @@ require '../includes/header.php';
                             <label class="form-label">New Password</label>
                             <input type="password" name="new_password" id="newPassword" class="form-control">
                             <button type="button" class="btn btn-link btn-sm px-0"
-                                    data-toggle-password="newPassword">Show</button>
+                                data-toggle-password="newPassword">Show</button>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label">Confirm New Password</label>
