@@ -30,8 +30,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         foreach ($users as $u) {
             // Username OR email is accepted.
-            if (strtolower($u['username']) === strtolower($username)
-                || strtolower($u['email'] ?? '') === strtolower($username)) {
+            if (
+                strtolower($u['username']) === strtolower($username)
+                || strtolower($u['email'] ?? '') === strtolower($username)
+            ) {
                 $found = $u;
                 break;
             }
@@ -39,10 +41,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // One generic message for both "no user" and "wrong password"
         // so we do not reveal which accounts exist.
-        if ($found
-            && ($found['status'] ?? 'active') === 'active'
-            && password_verify($password, $found['password'])) {
-
+        if (!$found || !password_verify($password, $found['password'])) {
+            $errors[] = 'Invalid username or password.';
+        } elseif (($found['status'] ?? null) !== 'active') {
+            $errors[] = 'Your account is inactive. Please contact the admin.';
+        } else {
             session_regenerate_id(true);
             $_SESSION['user'] = [
                 'id'       => $found['id'],
@@ -54,8 +57,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             set_flash('Welcome back, ' . $found['name'] . '!');
             redirect('dashboard/index.php');
         }
-
-        $errors[] = 'Invalid username or password.';
     }
 }
 
@@ -79,7 +80,7 @@ require 'includes/header.php';
                     <div class="mb-3">
                         <label class="form-label">Username or Email</label>
                         <input type="text" name="username" class="form-control"
-                               value="<?= e($username) ?>" autofocus>
+                            value="<?= e($username) ?>" autofocus>
                     </div>
 
                     <div class="mb-3">
