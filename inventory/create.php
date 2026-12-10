@@ -3,14 +3,13 @@
 require '../includes/config.php';
 require_area('inventory_edit');
 
-$user      = current_user();
-$isManager = ($user['role'] === 'manager');
+$user = current_user();
 
 $errors = [];
 $form = [
     'name'        => '',
     'description' => '',
-    'quantity'    => $isManager ? '0' : '',
+    'quantity'    => '',
     'unit_price'  => '',
     'min_stock'   => '',
 ];
@@ -35,11 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     ];
 
     if (!$errors) {
-        // A manager may add a part to the catalogue, but stock is added only
-        // through an owner-approved adjustment. The server enforces this.
-        $openingQuantity = $isManager ? 0 : (int)$item['quantity'];
-
-        $result = db_create_inventory_item($item, $openingQuantity, (int)$user['id']);
+        $result = db_create_inventory_item($item, $item['quantity'], (int)$user['id']);
 
         if ($result['ok']) {
             set_flash('Item "' . $item['name'] . '" has been added.');
@@ -91,16 +86,10 @@ require '../includes/header.php';
 
                 <div class="col-md-4">
                     <label class="form-label">Quantity</label>
-                    <input type="number" name="quantity" class="form-control" min="0"
-                           value="<?= e($form['quantity']) ?>"
-                           <?= $isManager ? 'readonly' : '' ?>>
+                    <input type="number" name="quantity" class="form-control" min="0" step="1" required
+                           value="<?= e($form['quantity']) ?>">
                     <?php if (isset($errors['quantity'])): ?>
                         <div class="text-danger small mt-1"><?= e($errors['quantity']) ?></div>
-                    <?php endif; ?>
-                    <?php if ($isManager): ?>
-                        <div class="stat-hint mt-1">
-                            Managers add items with 0 stock. Use an approval request to add stock.
-                        </div>
                     <?php endif; ?>
                 </div>
 
