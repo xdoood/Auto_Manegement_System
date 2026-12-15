@@ -2,8 +2,9 @@
 // includes/config.php
 // Main settings file. Every page includes this first.
 
-// Project URL. Change this if you rename the project folder.
-define('APP_URL', '/Auto_Manegement_System_Copy');
+// URL path for the application. An empty path serves it at the web root.
+$appUrl = getenv('AUTO_APP_URL');
+define('APP_URL', $appUrl === false ? '/Auto_Manegement_System_Copy' : $appUrl);
 
 // ---- Session cookie security -------------------------------------------
 // Must run BEFORE session_start().

@@ -24,7 +24,7 @@ $navUser = current_user();
         </a>
 
         <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse"
-                data-bs-target="#mainNav" aria-label="Toggle navigation">
+                data-bs-target="#mainNav" aria-controls="mainNav" aria-expanded="false" aria-label="Toggle navigation">
             <span class="navbar-toggler-icon"></span>
         </button>
 
@@ -92,7 +92,10 @@ $navUser = current_user();
                         </a>
                     </li>
                     <li class="nav-item">
-                        <a class="btn btn-outline-brand btn-sm" href="<?= e(url('logout.php')) ?>">Logout</a>
+                        <form method="post" action="<?= e(url('logout.php')) ?>">
+                            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                            <button type="submit" class="btn btn-outline-brand btn-sm">Logout</button>
+                        </form>
                     </li>
                 <?php else: ?>
                     <li class="nav-item">

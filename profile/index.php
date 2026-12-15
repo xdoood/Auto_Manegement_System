@@ -36,7 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($current === '') {
             $errors['password'] = 'Enter your current password.';
         } elseif (!password_verify($current, $me['password'])) {
-            $errors['password'] = 'Your current password iorrects not c.';
+            $errors['password'] = 'Your current password is incorrect.';
         } elseif (strlen($new) <= 6) {
             $errors['password'] = 'New password must be more than 6 characters.';
         } elseif (strlen($new) > 72) {

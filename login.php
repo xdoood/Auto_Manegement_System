@@ -78,24 +78,19 @@ require 'includes/header.php';
                     <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
 
                     <div class="mb-3">
-                        <label class="form-label">Username or Email</label>
-                        <input type="text" name="username" class="form-control"
+                        <label class="form-label" for="login-username">Username or Email</label>
+                        <input type="text" id="login-username" name="username" class="form-control" autocomplete="username"
                             value="<?= e($username) ?>" autofocus>
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label">Password</label>
-                        <input type="password" name="password" class="form-control">
+                        <label class="form-label" for="login-password">Password</label>
+                        <input type="password" id="login-password" name="password" class="form-control" autocomplete="current-password">
                     </div>
 
                     <button class="btn btn-brand w-100">Login</button>
                 </form>
 
-                <hr>
-                <p class="text-muted small mb-1">Demo accounts (password <strong>Admin@123</strong>):</p>
-                <p class="text-muted small mb-0">
-                    owner, manager, admin, engineer, technical, customer
-                </p>
             </div>
         </div>
     </div>

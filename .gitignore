@@ -6,6 +6,7 @@
 # User data
 /data/*
 !/data/.htaccess
+/development/
 
 # Logs
 *.log
@@ -19,6 +20,10 @@ logs/
 # Database dumps
 *.sql
 *.sql.gz
+!/database/schema.sql
+
+# Release archives
+/dist/
 
 # OS files
 .DS_Store
